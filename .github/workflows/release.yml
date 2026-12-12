@@ -7,15 +7,15 @@ permissions:
   contents: write
 jobs:
   release:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
       - run: npm ci
       - run: npm test
-      - run: npm run build:win
+      - run: npm run build:win -- --publish never
         env:
           ELECTRON_BUILDER_COMPRESSION_LEVEL: '3'
       - name: Publish preview
