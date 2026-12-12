@@ -1,0 +1,25 @@
+name: Windows installer
+on:
+  push:
+    tags: ['v0.1.0']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:win
+        env:
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: '3'
+      - name: Publish preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.1.0 dist/Afari-0.1.0-windows-x64-setup.exe --verify-tag --prerelease --title "Afari 0.1.0 для Windows 11 x64" --notes "Предварительная сборка без цифровой подписи. Установка и запуск на Windows 11 пока не проверены."
