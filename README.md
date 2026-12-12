@@ -1,0 +1,2 @@
+# afari
+safari like browser
