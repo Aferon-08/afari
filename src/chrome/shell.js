@@ -167,6 +167,10 @@ subscribe(data => {
   if (data.type !== 'state') return;
   const previous = model.active;
   model = data;
+  document.body.classList.toggle('home', !model.active && model.preferences.transparent);
+  document.body.classList.toggle('adaptive', model.preferences.adaptive && Boolean(model.active));
+  document.body.classList.toggle('still', !model.preferences.motion);
+  document.body.style.setProperty('--tint', model.preferences.tint + '%');
   document.body.classList.toggle('compact', model.compact);
   const compact = document.querySelector('[data-action=compact]');
   compact.setAttribute('aria-label', model.compact ? 'Развернуть боковую панель' : 'Свернуть боковую панель');

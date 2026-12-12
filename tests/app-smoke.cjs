@@ -45,6 +45,7 @@ module.exports = async function smoke(browser) {
     assert.deepEqual(browser.tabs.map(({ url }) => new URL(url).pathname), ['/cool', '/warm']);
     assert.equal(browser.preferences.compact, true);
     assert.equal(browser.preferences.engine, 'bing');
+    assert.equal(browser.preferences.blur, 11);
     assert.equal(await chrome('document.querySelectorAll(".tab-row").length'), 2);
     console.log('PASS profile and tab order restored in a fresh Electron process');
     browser.win.close();
@@ -115,6 +116,14 @@ module.exports = async function smoke(browser) {
       execFileSync('import', ['-window', 'root', path.join(process.env.AFARI_TEST_ARTIFACTS, 'window.png')]);
     }
   }
+  let frames = 0;
+  const accept = browser.acceptFrame.bind(browser);
+  browser.acceptFrame = (...args) => { frames++; accept(...args); };
+  await cool.contents.executeJavaScript(`document.body.animate([{opacity:1},{opacity:.2}],{duration:500,iterations:3})`);
+  await delay(1100);
+  browser.acceptFrame = accept;
+  console.log('Compositor frames in 1.1s:', frames);
+  assert(frames > 6);
   click(browser.popup, 80, 90);
   await until('outside click dismisses menu', () => !browser.overlay && !browser.layer.getVisible());
   await menuAt(40, 154, 'copy-image');
@@ -174,7 +183,12 @@ module.exports = async function smoke(browser) {
 
   await chrome('document.querySelector("[data-action=settings]").click()');
   await until('settings sheet', () => overlay('Boolean(document.querySelector("select"))'));
-  await overlay(`const engine=document.querySelector('select');engine.value='bing';engine.dispatchEvent(new Event('change'));`);
+  await overlay(`const engine=document.querySelector('select');engine.value='bing';engine.dispatchEvent(new Event('input'));`);
+  await overlay(`document.querySelectorAll('.category')[1].click();
+    const slider = document.querySelector('[data-pref=blur]');
+    slider.value = 11;
+    slider.dispatchEvent(new Event('input'));`);
+  await until('blur applied', () => browser.preferences.blur === 11);
   await until('changed settings', () => browser.preferences.engine === 'bing');
   await dismiss();
   await chrome('document.querySelector("[data-action=downloads]").click()');

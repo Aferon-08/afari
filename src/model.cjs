@@ -33,6 +33,25 @@ function resolveInput(input, engine) {
   return searchUrl(value, engine);
 }
 
+const defaults = {
+  compact: false, restore: true, engine: 'duckduckgo',
+  adaptive: true, transparent: true, motion: true, refraction: 16,
+  blur: 7, tint: 53, zoom: 100, backgroundLinks: false,
+  spellcheck: true, autoSearch: true, askDownload: true
+};
+
+function options(saved) {
+  const values = { ...defaults };
+  for (const [key, initial] of Object.entries(defaults)) {
+    if (typeof initial === 'boolean' && typeof saved[key] === 'boolean') values[key] = saved[key];
+  }
+  if (Object.hasOwn(engines, saved.engine)) values.engine = saved.engine;
+  for (const [key, min, max] of [['blur', 0, 24], ['tint', 30, 85], ['refraction', 0, 32], ['zoom', 50, 200]]) {
+    if (Number.isInteger(saved[key])) values[key] = Math.max(min, Math.min(max, saved[key]));
+  }
+  return values;
+}
+
 function restoreProfile(saved) {
   saved = saved && typeof saved === 'object' ? saved : {};
   const tabs = Array.isArray(saved.tabs)
@@ -43,10 +62,8 @@ function restoreProfile(saved) {
     tabs,
     activeIndex: Number.isInteger(saved.activeIndex) && tabs[saved.activeIndex] === active
       ? saved.activeIndex : Math.max(0, tabs.indexOf(active)),
-    compact: saved.compact === true,
-    restore: saved.restore !== false,
-    engine: Object.hasOwn(engines, saved.engine) ? saved.engine : 'duckduckgo'
+    ...options(saved)
   };
 }
 
-module.exports = { webUrl, searchUrl, resolveInput, restoreProfile };
+module.exports = { options, webUrl, searchUrl, resolveInput, restoreProfile };

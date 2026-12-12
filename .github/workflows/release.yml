@@ -1,7 +1,12 @@
 name: Windows installer
 on:
   push:
-    tags: ['v0.1.0']
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'assets/**'
+      - 'package*.json'
+      - 'scripts/**'
   workflow_dispatch:
 permissions:
   contents: write
@@ -22,4 +27,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v0.1.0 dist/Afari-0.1.0-windows-x64-setup.exe --verify-tag --prerelease --title "Afari 0.1.0 для Windows 11 x64" --notes "Предварительная сборка без цифровой подписи. Установка и запуск на Windows 11 пока не проверены."
+          version=$(node -p "require('./package.json').version")
+          asset="dist/Afari-$version-windows-x64-setup.exe"
+          test -s "$asset"
+          tag="v$version"
+          if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
+            tag="$tag-build.$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+          fi
+          gh release create "$tag" "$asset" --target "$GITHUB_SHA" --prerelease \
+            --title "Afari $tag для Windows 11 x64" \
+            --notes "Предварительная сборка без цифровой подписи. Установка и запуск на Windows 11 пока не проверены."

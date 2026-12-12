@@ -3,7 +3,7 @@
 const { app, BrowserWindow, WebContentsView, Menu, clipboard, ipcMain, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { webUrl, searchUrl, resolveInput, restoreProfile } = require('./model.cjs');
+const { options, webUrl, searchUrl, resolveInput, restoreProfile } = require('./model.cjs');
 const { pageMenu, tabMenu } = require('./menus.cjs');
 const { readFavicon } = require('./favicon.cjs');
 
@@ -45,6 +45,7 @@ class Browser {
     this.preferences = restoreProfile(saved);
     this.railWidth = this.preferences.compact ? 66 : 248;
     this.webSession = session.fromPartition('persist:afari-sites');
+    this.webSession.setSpellCheckerEnabled(this.preferences.spellcheck);
     this.webSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     this.webSession.setPermissionCheckHandler(() => false);
     this.webSession.setDisplayMediaRequestHandler((_request, callback) => callback({}));
@@ -52,7 +53,8 @@ class Browser {
 
     this.win = new BrowserWindow({
       width: 1320, height: 860, minWidth: 720, minHeight: 480,
-      frame: false, show: false, backgroundColor: '#14232a',
+      frame: false, show: false, transparent: process.platform === 'win32',
+      backgroundColor: '#00000000',
       title: 'Afari',
       icon: path.join(__dirname, 'chrome', 'icon.png'),
       webPreferences: uiPreferences
@@ -89,7 +91,7 @@ class Browser {
       this.closed = true;
       clearTimeout(this.saveTimer);
       clearTimeout(this.pendingClose);
-      clearInterval(this.captureTimer);
+      this.stopFrames();
       clearInterval(this.ambientTimer);
       clearTimeout(this.railTimer);
       this.save();
@@ -101,7 +103,7 @@ class Browser {
     this.win.once('ready-to-show', () => {
       this.win.show();
       this.armed = true;
-      if (!this.active) this.openOverlay('search');
+      if (!this.active && this.preferences.autoSearch) this.openOverlay('search');
       else this.focusPage();
     });
 
@@ -111,7 +113,7 @@ class Browser {
       if (urls.length) this.selectTab(this.tabs[this.preferences.activeIndex] || this.tabs[0]);
     }
     this.layout();
-    this.ambientTimer = setInterval(() => this.captureAmbient(), 1350);
+    this.ambientTimer = setInterval(() => this.captureAmbient(), 600);
   }
 
   send(contents, data) {
@@ -123,7 +125,7 @@ class Browser {
     const active = this.active;
     const nav = active?.contents.navigationHistory;
     this.send(this.chrome, {
-      type: 'state',
+      type: 'state', preferences: options(this.preferences),
       tabs: this.tabs.map(({ id, url, title, icon, loading }) => ({ id, url, title, icon, loading })),
       active: active?.id,
       back: nav?.canGoBack(),
@@ -145,6 +147,7 @@ class Browser {
     if (changed) {
       this.frame = next;
       this.lastBackdrop = null;
+      if (this.overlay) this.captureBackdrop();
     }
     if (this.active) {
       this.active.view.setBounds(this.frame);
@@ -180,6 +183,10 @@ class Browser {
     const didNavigate = (_event, newUrl) => {
       const safe = webUrl(newUrl);
       if (safe) tab.url = safe;
+      if (!tab.zoomApplied) {
+        contents.setZoomFactor(this.preferences.zoom / 100);
+        tab.zoomApplied = true;
+      }
       tab.error = '';
       if (tab === this.active) this.layout();
       change();
@@ -272,8 +279,10 @@ class Browser {
 
   selectTab(tab) {
     if (!tab || tab === this.active) return;
+    this.stopFrames();
     if (this.active) this.win.contentView.removeChildView(this.active.view);
     this.active = tab;
+    if (this.overlay) this.startFrames();
     this.lastAmbient = '';
     this.lastBackdrop = null;
     this.send(this.chrome, { type: 'ambient', image: '' });
@@ -290,6 +299,7 @@ class Browser {
     const index = this.tabs.indexOf(tab);
     if (index < 0) return;
     if (tab === this.active) {
+      this.stopFrames();
       this.win.contentView.removeChildView(tab.view);
       this.active = null;
     }
@@ -301,7 +311,7 @@ class Browser {
       else {
         this.lastBackdrop = null;
         this.send(this.chrome, { type: 'ambient', image: '' });
-        if (showSearch) this.openOverlay('search');
+        if (showSearch && this.preferences.autoSearch) this.openOverlay('search');
       }
     }
     this.update();
@@ -327,10 +337,10 @@ class Browser {
     if (this.closed) return;
     const revision = ++this.overlayRevision;
     clearTimeout(this.pendingClose);
-    clearInterval(this.captureTimer);
+    this.stopFrames();
     this.overlay = { kind, revision, ...details };
-    const existing = this.validBackdrop();
-    if (existing || !this.active || this.active.error) this.showOverlay();
+    this.lastBackdrop = null;
+    if (!this.active || this.active.error) this.showOverlay();
     else {
       this.captureBackdrop().finally(() => {
         if (this.overlay?.revision === revision) this.showOverlay();
@@ -340,10 +350,11 @@ class Browser {
         if (this.overlay?.revision === revision && !this.overlay.visible) this.showOverlay();
       }, 110);
     }
-    this.captureTimer = setInterval(() => this.captureBackdrop(), 240);
+    this.startFrames();
   }
 
   showOverlay() {
+    if (this.overlay.visible) return;
     this.overlay.visible = true;
     this.sendOverlay();
     this.layer.setVisible(true);
@@ -353,7 +364,7 @@ class Browser {
   closeOverlay() {
     if (!this.overlay) return;
     this.overlay = null;
-    clearInterval(this.captureTimer);
+    this.stopFrames();
     this.send(this.popup, { type: 'close' });
     this.pendingClose = setTimeout(() => {
       if (!this.overlay) {
@@ -371,35 +382,56 @@ class Browser {
     if (!this.overlay) return;
     const { kind, revision, x, y, groups } = this.overlay;
     this.send(this.popup, {
-      type: 'overlay', kind, revision, x, y, groups,
+      type: 'overlay', home: !this.active, kind, revision, x, y, groups,
       frame: this.frame, image: this.validBackdrop(),
-      engine: this.preferences.engine, restore: this.preferences.restore,
+      preferences: options(this.preferences),
       downloads: this.downloads.map(({ id, name, state, received, total }) => ({ id, name, state, received, total }))
     });
   }
 
+  stopFrames() {
+    if (this.stream && !this.stream.isDestroyed()) this.stream.endFrameSubscription();
+    this.stream = null;
+    this.lastBackdrop = null;
+  }
+
+  startFrames() {
+    const tab = this.active;
+    if (!tab || tab.error) return;
+    this.stream = tab.contents;
+    let last = 0;
+    this.stream.beginFrameSubscription(false, shot => {
+      const now = performance.now();
+      if (this.stream !== tab.contents || now - last < 15) return;
+      last = now;
+      this.acceptFrame(tab, shot);
+    });
+  }
+
+  acceptFrame(tab, shot) {
+    if (!this.overlay || this.closed || tab !== this.active || shot.isEmpty()) return;
+    // Keep a small BGRA texture. The lens blurs it at display resolution.
+    const texture = shot.resize({ width: Math.min(480, shot.getSize().width), quality: 'good' });
+    const image = { ...texture.getSize(), pixels: texture.toBitmap() };
+    this.lastBackdrop = { tab, image };
+    if (this.overlay.visible) this.send(this.popup, { type: 'frame', image });
+  }
+
   async captureBackdrop() {
     const tab = this.active;
-    const frame = this.frame;
-    if (this.backdropBusy || !tab || tab.error || tab.contents.isDestroyed()) return;
-    this.backdropBusy = true;
+    const revision = this.overlay?.revision;
+    if (!tab || tab.error || tab.contents.isDestroyed()) return;
     try {
       const shot = await tab.contents.capturePage();
-      if (shot.isEmpty() || tab !== this.active || this.closed || frame !== this.frame) return;
-      const shotWidth = shot.getSize().width;
-      const image = (shotWidth > 1000 ? shot.resize({ width: 1000 }) : shot).toJPEG(68).toString('base64');
-      this.lastBackdrop = { tab, image: 'data:image/jpeg;base64,' + image };
-      if (this.overlay?.visible) this.sendOverlay();
+      if (revision === this.overlay?.revision && !this.validBackdrop()) this.acceptFrame(tab, shot);
     } catch {
-      // Compositor captures can be interrupted when a tab closes.
-    } finally {
-      this.backdropBusy = false;
+      // The next compositor frame replaces a missed initial capture.
     }
   }
 
   async captureAmbient() {
     const tab = this.active;
-    if (this.ambientBusy || !tab || tab.error || tab.contents.isDestroyed()) return;
+    if (!this.preferences.adaptive || this.win.isMinimized() || this.ambientBusy || !tab || tab.error || tab.contents.isDestroyed()) return;
     this.ambientBusy = true;
     try {
       const shot = await tab.contents.capturePage();
@@ -423,9 +455,9 @@ class Browser {
   }
 
   save() {
-    const { restore, engine, compact } = this.preferences;
+    const { restore } = this.preferences;
     const contents = {
-      restore, engine, compact,
+      ...options(this.preferences),
       active: restore ? this.active?.url : null,
       activeIndex: restore ? this.tabs.indexOf(this.active) : -1,
       tabs: restore ? this.tabs.map(({ url }) => ({ url })) : []
@@ -439,6 +471,13 @@ class Browser {
   }
 
   trackDownload(download) {
+    if (!this.preferences.askDownload && !smoke) {
+      const filename = path.basename(download.getFilename());
+      const target = path.join(app.getPath('downloads'), filename);
+      if (filename && !fs.existsSync(target) && !this.downloads.some(entry => entry.name === filename)) {
+        download.setSavePath(target);
+      }
+    }
     const record = {
       id: ++this.serial, name: download.getFilename(), state: 'progressing',
       received: 0, total: download.getTotalBytes(), download, path: ''
@@ -465,7 +504,7 @@ class Browser {
     this.railTimer = setTimeout(() => {
       this.railWidth = this.preferences.compact ? 66 : 248;
       this.layout();
-    }, 200);
+    }, this.preferences.motion ? 200 : 0);
   }
 
   shortcut(event, input) {
@@ -582,17 +621,33 @@ class Browser {
       case 'settings':
         this.openOverlay(name);
         break;
-      case 'settings-engine':
-        if (['duckduckgo', 'google', 'bing'].includes(payload)) {
-          this.preferences.engine = payload;
-          this.scheduleSave();
-          this.sendOverlay();
+      case 'preferences': {
+        if (this.overlay?.kind !== 'settings') return;
+        const previous = options(this.preferences);
+        const next = options(payload === null ? {} : { ...previous, ...payload });
+        Object.assign(this.preferences, next);
+        if (previous.zoom !== next.zoom) {
+          for (const tab of this.tabs) tab.contents.setZoomFactor(next.zoom / 100);
         }
-        break;
-      case 'settings-restore':
-        this.preferences.restore = payload === true;
+        if (previous.compact !== next.compact) {
+          clearTimeout(this.railTimer);
+          this.railWidth = next.compact ? 66 : 248;
+          this.layout();
+        }
+        this.webSession.setSpellCheckerEnabled(next.spellcheck);
+        if (previous.adaptive !== next.adaptive) this.captureAmbient();
+        this.update();
         this.scheduleSave();
-        this.sendOverlay();
+        this.send(this.popup, { type: 'preferences', preferences: next });
+        break;
+      }
+      case 'clear-cache':
+        if (this.overlay?.kind === 'settings') {
+          this.webSession.clearCache().then(
+            () => this.send(this.popup, { type: 'cache', ok: true }),
+            () => this.send(this.popup, { type: 'cache', ok: false })
+          );
+        }
         break;
       case 'download-reveal': {
         const record = this.downloads.find(entry => entry.id === payload);
@@ -629,7 +684,7 @@ class Browser {
       'reload': () => contents.reload(),
       'copy-page': () => clipboard.writeText(tab.url),
       'save-page': () => contents.downloadURL(tab.url),
-      'open-link': () => this.createTab(params.linkURL),
+      'open-link': () => this.createTab(params.linkURL, !this.preferences.backgroundLinks),
       'copy-link': () => clipboard.writeText(params.linkURL),
       'open-image': () => this.createTab(params.srcURL),
       'copy-image': () => contents.copyImageAt(params.x, params.y),

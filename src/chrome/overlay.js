@@ -7,7 +7,75 @@ const source = document.querySelector('#glass-source');
 const scrim = document.querySelector('.scrim');
 let model;
 let hideTimer;
-let image = '';
+const context = source.getContext('2d');
+const texture = document.createElement('canvas');
+const bitmap = texture.getContext('2d');
+let pendingFrame;
+let drawing = false;
+let pointer = { x: 0, y: 0 };
+
+function scheduleFrame(frame) {
+  if (frame) pendingFrame = frame;
+  if (drawing) return;
+  drawing = true;
+  requestAnimationFrame(() => {
+    drawing = false;
+    if (!model || panel.hidden) return;
+    if (pendingFrame) {
+      const { pixels, width, height } = pendingFrame;
+      pendingFrame = null;
+      if (texture.width !== width || texture.height !== height) {
+        texture.width = width;
+        texture.height = height;
+      }
+      // Electron uses premultiplied BGRA on Windows and Linux.
+      const rgba = new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+      for (let i = 0; i < rgba.length; i += 4) {
+        const blue = rgba[i];
+        rgba[i] = rgba[i + 2];
+        rgba[i + 2] = blue;
+      }
+      bitmap.putImageData(new ImageData(rgba, width, height), 0, 0);
+    }
+    const { frame, preferences } = model;
+    const w = panel.clientWidth + 48;
+    const h = panel.clientHeight + 48;
+    if (source.width !== w || source.height !== h) {
+      source.width = w;
+      source.height = h;
+    }
+    context.clearRect(0, 0, w, h);
+    const strength = preferences.refraction / 100;
+    const dx = preferences.motion ? pointer.x * strength : 0;
+    const dy = preferences.motion ? pointer.y * strength : 0;
+    const x = frame.x - panel.offsetLeft + 23;
+    const y = frame.y - panel.offsetTop + 23;
+    // Increase magnification progressively towards the bevel.
+    for (let ring = 0; ring < 4; ring++) {
+      const scale = 1 + strength * (1.7 - ring * .4);
+      const inset = ring ? 18 + ring * 7 : 0;
+      context.save();
+      context.beginPath();
+      context.roundRect(inset, inset, w - inset * 2, h - inset * 2, 20);
+      context.clip();
+      context.translate(w / 2 + dx, h / 2 + dy);
+      context.scale(scale, scale);
+      context.drawImage(texture, x - w / 2, y - h / 2, frame.width, frame.height);
+      context.restore();
+      if (!strength) break;
+    }
+  });
+}
+
+function applyMaterial() {
+  const prefs = model.preferences;
+  document.body.classList.toggle('still', !prefs.motion);
+  document.body.classList.toggle('clear-home', model.home && prefs.transparent);
+  panel.style.setProperty('--blur', prefs.blur + 'px');
+  panel.style.setProperty('--tint', prefs.tint + '%');
+  scheduleFrame();
+}
+
 
 function node(tag, className = '', text = '') {
   const el = document.createElement(tag);
@@ -28,6 +96,8 @@ function position() {
     top = model.y + 2;
     if (left + width > innerWidth - gutter) left = model.x - width;
     if (top + height > innerHeight - gutter) top = model.y - height;
+  } else if (model.kind === 'settings') {
+    top = (innerHeight - height) / 2;
   } else if (model.kind !== 'search') {
     left = innerWidth - width - 18;
   }
@@ -38,10 +108,7 @@ function position() {
   panel.style.transformOrigin = model.kind === 'menu'
     ? Math.max(0, Math.min(width, model.x - left)) + 'px ' + Math.max(0, Math.min(height, model.y - top)) + 'px'
     : '50% 50%';
-  source.style.left = model.frame.x - left - 1 + 'px';
-  source.style.top = model.frame.y - top - 1 + 'px';
-  source.style.width = model.frame.width + 'px';
-  source.style.height = model.frame.height + 'px';
+  scheduleFrame();
 }
 
 function drawSearch() {
@@ -94,26 +161,103 @@ function drawMenu() {
   panel.focus({ preventScroll: true });
 }
 
+const sections = [
+  ['Основные', 'settings', [
+    ['engine', 'Поисковая система', { duckduckgo: 'DuckDuckGo', google: 'Google', bing: 'Bing' }],
+    ['restore', 'Восстанавливать вкладки при запуске'],
+    ['autoSearch', 'Показывать поиск в пустом окне'],
+    ['zoom', 'Масштаб страниц', [50, 200, 5, '%']]
+  ]],
+  ['Стекло', 'image', [
+    ['adaptive', 'Подбирать цвет по странице'],
+    ['transparent', 'Прозрачный фон без вкладок'],
+    ['refraction', 'Преломление', [0, 32, 1, '%']],
+    ['blur', 'Размытие', [0, 24, 1, ' px']],
+    ['tint', 'Затемнение', [30, 85, 1, '%']],
+    ['motion', 'Анимации интерфейса']
+  ]],
+  ['Вкладки', 'tabs', [
+    ['compact', 'Компактная боковая панель'],
+    ['backgroundLinks', 'Открывать ссылки из меню в фоне']
+  ]],
+  ['Данные', 'lock', [
+    ['askDownload', 'Спрашивать, куда сохранять файлы'],
+    ['spellcheck', 'Проверять орфографию на сайтах']
+  ]]
+];
+
 function drawSettings() {
-  const header = sheetHeader('Настройки');
-  const engine = node('select');
-  for (const [value, label] of [['duckduckgo', 'DuckDuckGo'], ['google', 'Google'], ['bing', 'Bing']]) {
-    const option = node('option', '', label);
-    option.value = value;
-    engine.append(option);
+  const tabs = node('nav', 'categories');
+  const pages = node('div', 'settings-pages');
+  const reset = node('button', 'primary', 'Сбросить настройки');
+  reset.type = 'button';
+  reset.onclick = () => {
+    if (reset.dataset.confirm) {
+      act('preferences', null);
+      reset.textContent = 'Сбросить настройки';
+      delete reset.dataset.confirm;
+    } else {
+      reset.dataset.confirm = 'yes';
+      reset.textContent = 'Подтвердить сброс';
+    }
+  };
+  content.append(sheetHeader('Настройки'), tabs, pages, reset);
+  sections.forEach(([name, glyph, fields], index) => {
+    const category = node('button', 'category');
+    category.append(icon(glyph), name);
+    tabs.append(category);
+    const page = node('section');
+    pages.append(page);
+    category.onclick = () => {
+      for (const other of pages.children) other.hidden = other !== page;
+      for (const other of tabs.children) other.setAttribute('aria-pressed', String(other === category));
+      position();
+    };
+    page.hidden = index !== 0;
+    category.setAttribute('aria-pressed', String(index === 0));
+    for (const [key, label, spec] of fields) {
+      const row = node('label', 'sheet-row', label);
+      const slider = Array.isArray(spec);
+      const control = node(!spec || slider ? 'input' : 'select');
+      control.dataset.pref = key;
+      if (!spec) control.type = 'checkbox';
+      else if (slider) {
+        const [min, max, step, unit] = spec;
+        Object.assign(control, { type: 'range', min, max, step });
+        control.dataset.unit = unit;
+      } else {
+        for (const [value, text] of Object.entries(spec)) control.add(new Option(text, value));
+      }
+      control.oninput = () => {
+        const value = slider ? control.valueAsNumber : spec ? control.value : control.checked;
+        if (slider) control.nextElementSibling.textContent = value + control.dataset.unit;
+        act('preferences', { [key]: value });
+      };
+      row.append(control);
+      if (slider) row.append(node('output'));
+      page.append(row);
+    }
+    if (name === 'Данные') {
+      const clear = node('button', 'primary', 'Очистить кэш');
+      clear.id = 'clear-cache';
+      clear.onclick = () => {
+        clear.disabled = true;
+        act('clear-cache');
+      };
+      page.append(node('p', 'caption', 'Очистка кэша сохраняет файлы cookie и входы на сайты.'), clear);
+    }
+  });
+  syncSettings();
+  tabs.firstChild.focus({ preventScroll: true });
+}
+
+function syncSettings() {
+  for (const control of content.querySelectorAll('[data-pref]')) {
+    const value = model.preferences[control.dataset.pref];
+    if (control.type === 'checkbox') control.checked = value;
+    else control.value = value;
+    if (control.type === 'range') control.nextElementSibling.textContent = value + control.dataset.unit;
   }
-  engine.value = model.engine;
-  engine.addEventListener('change', () => act('settings-engine', engine.value));
-  const engineRow = node('label', 'sheet-row', 'Поисковая система');
-  engineRow.append(engine);
-  const restore = node('input');
-  restore.type = 'checkbox';
-  restore.checked = model.restore;
-  restore.addEventListener('change', () => act('settings-restore', restore.checked));
-  const restoreRow = node('label', 'sheet-row', 'Восстанавливать вкладки');
-  restoreRow.append(restore);
-  content.append(header, engineRow, restoreRow);
-  engine.focus({ preventScroll: true });
 }
 
 function sheetHeader(title) {
@@ -162,6 +306,11 @@ scrim.addEventListener('pointerdown', event => {
 });
 document.addEventListener('contextmenu', event => event.preventDefault());
 document.addEventListener('pointermove', event => {
+  if (model?.preferences.motion) {
+    pointer.x = (event.clientX - panel.offsetLeft - panel.clientWidth / 2) * .26;
+    pointer.y = (event.clientY - panel.offsetTop - panel.clientHeight / 2) * .26;
+    scheduleFrame();
+  }
   panel.style.setProperty('--light-x', event.clientX - panel.offsetLeft + 'px');
   panel.style.setProperty('--light-y', event.clientY - panel.offsetTop + 'px');
 });
@@ -192,6 +341,21 @@ document.addEventListener('keydown', event => {
 window.addEventListener('resize', position);
 
 subscribe(data => {
+  if (data.type === 'frame') return scheduleFrame(data.image);
+  if (data.type === 'preferences' && model) {
+    model.preferences = data.preferences;
+    applyMaterial();
+    syncSettings();
+    return;
+  }
+  if (data.type === 'cache') {
+    const clear = document.querySelector('#clear-cache');
+    if (clear) {
+      clear.disabled = false;
+      clear.textContent = data.ok ? 'Кэш очищен' : 'Повторить очистку';
+    }
+    return;
+  }
   if (data.type === 'close') {
     panel.classList.remove('is-open');
     document.body.classList.remove('shade');
@@ -208,16 +372,19 @@ subscribe(data => {
   const changed = model?.revision !== data.revision;
   const downloadChanged = model?.kind === 'downloads' && JSON.stringify(model.downloads) !== JSON.stringify(data.downloads);
   model = data;
-  if (data.image !== image) {
-    image = data.image;
-    if (image) source.src = image;
-    else source.removeAttribute('src');
+  if (changed) {
+    pointer = { x: 0, y: 0 };
+    pendingFrame = null;
+    bitmap.clearRect(0, 0, texture.width, texture.height);
   }
+  applyMaterial();
+  scheduleFrame(data.image);
+  panel.dataset.kind = model.kind;
   if (changed) {
     panel.className = 'glass floating ' + (model.kind === 'settings' || model.kind === 'downloads' ? 'sheet' : model.kind);
     panel.hidden = false;
     content.replaceChildren();
-    document.body.classList.toggle('shade', model.kind !== 'menu');
+    document.body.classList.toggle('shade', model.kind !== 'menu' && Boolean(data.image));
     if (model.kind === 'search') drawSearch();
     if (model.kind === 'menu') drawMenu();
     if (model.kind === 'settings') drawSettings();
