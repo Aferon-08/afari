@@ -76,6 +76,13 @@ module.exports = async function smoke(browser) {
   await submit(base + '/warm');
   await until('address opened and titled', () => browser.active?.title === 'Warm glass' && !browser.active.loading);
   assert.equal(await homeGlass(), false);
+  const addressColor = () => browser.location.executeJavaScript(`
+    Array.from(context.getImageData(source.width / 2, source.height / 2, 1, 1).data)
+  `);
+  await until('warm address glass', async () => {
+    const [red, , blue] = await addressColor();
+    return red > blue;
+  });
   const warm = browser.active;
   await until('favicon decoded in shell', () => chrome('Boolean(document.querySelector(".favicon img")?.naturalWidth)'));
   assert.equal(await warm.contents.executeJavaScript('typeof require + ":" + typeof window.afari'), 'undefined:undefined');
@@ -107,6 +114,10 @@ module.exports = async function smoke(browser) {
   await menuAt(43, 30, 'open-link');
   await overlay('document.querySelector("[data-command=open-link]").click()');
   await until('context opened local link in new tab', () => browser.active?.title === 'Cool glass');
+  await until('cool address glass', async () => {
+    const [red, , blue] = await addressColor();
+    return blue > red;
+  });
   const cool = browser.active;
   await menuAt(330, 210, 'copy-page');
   await until('new backdrop from cool tab', () => browser.validBackdrop());
@@ -156,8 +167,8 @@ module.exports = async function smoke(browser) {
   assert.equal(searched, 'северное сияние');
   input(browser.active.contents, 'W', ['control']);
   await until('close with shortcut', () => browser.active === cool);
-  await browser.location.executeJavaScript('document.querySelector("button").click()');
-  await until('floating address hidden', () => !browser.bar.getVisible());
+  assert(await browser.location.executeJavaScript('!document.querySelector("button")'));
+  assert(browser.bar.getVisible());
   input(cool.contents, 'L', ['control']);
   await until('focus address from page', () => browser.location.executeJavaScript('document.activeElement.id === "address"'));
   await browser.location.insertText(base + '/warm');

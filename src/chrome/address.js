@@ -6,7 +6,21 @@ const addressIcon = document.querySelector('.address-icon');
 let url = '';
 let active;
 applyIcons();
-document.querySelector('button').onclick = () => act('hide-address');
+panel.addEventListener('pointermove', event => {
+  if (!model?.preferences.motion || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  pointer.x = (event.clientX - panel.clientWidth / 2) * .16;
+  pointer.y = event.clientY - panel.clientHeight / 2;
+  panel.style.setProperty('--light-x', event.clientX + 'px');
+  panel.style.setProperty('--light-y', event.clientY + 'px');
+  scheduleFrame();
+});
+panel.addEventListener('pointerleave', () => {
+  pointer = { x: 0, y: 0 };
+  panel.style.removeProperty('--light-x');
+  panel.style.removeProperty('--light-y');
+  scheduleFrame();
+});
+
 document.querySelector('.address').addEventListener('submit', event => {
   event.preventDefault();
   if (address.value.trim()) act('address', address.value);
@@ -27,7 +41,18 @@ subscribe(data => {
     address.select();
     return;
   }
+  if (data.type === 'address-frame' && data.active === active) {
+    scheduleFrame(data.image);
+    return;
+  }
   if (data.type !== 'location') return;
+  if (active !== data.active || data.error) {
+    pendingFrame = null;
+    region = null;
+    bitmap.clearRect(0, 0, texture.width, texture.height);
+  }
+  model = { preferences: data.preferences, home: !data.active, frame: { x: 0, y: 0 } };
+  applyMaterial();
   url = data.url;
   if (active !== data.active || document.activeElement !== address) address.value = url;
   active = data.active;

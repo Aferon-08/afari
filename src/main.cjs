@@ -81,6 +81,7 @@ class Browser {
     const trusted = (event, contents) => event.sender === contents
       && event.senderFrame === contents.mainFrame;
     ipcMain.on('afari:ready', event => {
+      if (trusted(event, this.location)) this.addressSample = null;
       if (trusted(event, this.chrome) || trusted(event, this.location)) this.update();
       if (trusted(event, this.popup) && this.overlay) this.sendOverlay();
     });
@@ -101,6 +102,7 @@ class Browser {
       clearTimeout(this.pendingClose);
       this.stopFrames();
       clearInterval(this.ambientTimer);
+      clearTimeout(this.addressTimer);
       clearTimeout(this.railTimer);
       this.save();
     });
@@ -122,6 +124,7 @@ class Browser {
       if (urls.length) this.selectTab(this.tabs[this.preferences.activeIndex] || this.tabs[0]);
     }
     this.layout();
+    this.captureAddress();
     this.ambientTimer = setInterval(() => this.captureAmbient(), 600);
   }
 
@@ -133,7 +136,8 @@ class Browser {
     if (this.closed) return;
     const active = this.active;
     const nav = active?.contents.navigationHistory;
-    this.send(this.location, { type: 'location', active: active?.id, url: active?.url || '' });
+    this.send(this.location, { type: 'location', active: active?.id, url: active?.url || '',
+      preferences: options(this.preferences), error: Boolean(active?.error) });
     this.send(this.chrome, {
       type: 'state', preferences: options(this.preferences),
       tabs: this.tabs.map(({ id, url, title, icon, loading }) => ({ id, url, title, icon, loading })),
@@ -452,6 +456,48 @@ class Browser {
     }
   }
 
+  async captureAddress() {
+    if (this.closed || this.win.isDestroyed()) return;
+    const start = performance.now();
+    const tab = this.active;
+    const frame = this.frame;
+    let interval = 100;
+    if (tab && !tab.error && !this.win.isMinimized() && this.win.isVisible()) {
+      const bar = this.bar.getBounds();
+      const left = bar.x - frame.x;
+      const top = bar.y - frame.y;
+      const margin = Math.min(32, left);
+      const crop = {
+        x: left - margin, y: 0,
+        width: bar.width + 2 * margin, height: top + bar.height + 32
+      };
+      try {
+        const shot = await tab.contents.capturePage(crop);
+        if (!this.closed && tab === this.active && frame === this.frame && !tab.error && !shot.isEmpty()) {
+          const texture = shot.resize({ width: Math.min(360, crop.width), quality: 'good' });
+          const pixels = texture.toBitmap();
+          const previous = this.addressSample;
+          if (previous?.id !== tab.id || previous.frame !== frame || !previous.pixels.equals(pixels)) {
+            this.addressSample = { id: tab.id, frame, pixels };
+            this.addressMotionUntil = performance.now() + 350;
+            this.send(this.location, {
+              type: 'address-frame', active: tab.id,
+              image: { ...texture.getSize(), pixels, region: { ...crop, x: -margin, y: -top } }
+            });
+          }
+          if (performance.now() < this.addressMotionUntil) interval = 1000 / 60;
+        }
+      } catch {
+        // A tab can be closed while Chromium is reading the strip.
+      }
+    } else {
+      this.addressSample = null;
+    }
+    if (!this.closed) {
+      this.addressTimer = setTimeout(() => this.captureAddress(), Math.max(1, interval - (performance.now() - start)));
+    }
+  }
+
   async captureAmbient() {
     const tab = this.active;
     if (!this.preferences.adaptive || this.win.isMinimized() || this.ambientBusy || !tab || tab.error || tab.contents.isDestroyed()) return;
@@ -584,12 +630,7 @@ class Browser {
         this.focusPage();
         break;
       }
-      case 'hide-address':
-        this.bar.setVisible(false);
-        this.focusPage();
-        break;
       case 'address-focus':
-        this.bar.setVisible(true);
         this.closeOverlay();
         this.layer.setVisible(false);
         this.location.focus();

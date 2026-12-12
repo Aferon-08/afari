@@ -6,14 +6,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Afari</title>
   <link rel="stylesheet" href="style.css">
+  <script defer src="glass.js"></script>
   <script defer src="icons.js"></script>
   <script defer src="address.js"></script>
 </head>
 <body class="floating-address">
-    <form class="address glass" role="search">
+    <form id="panel" class="address glass" role="search">
+      <div class="glass-cutout" aria-hidden="true"><canvas id="glass-source"></canvas></div>
       <span class="address-icon" data-icon="search"></span>
       <input id="address" type="text" aria-label="Адрес или поиск" placeholder="Поиск или адрес" spellcheck="false" autocomplete="off">
-      <button type="button" class="icon" title="Скрыть адресную строку" data-icon="up"></button>
     </form>
 </body>
 </html>
