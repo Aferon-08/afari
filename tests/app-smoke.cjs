@@ -1,0 +1,212 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { clipboard } = require('electron');
+const { execFileSync } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
+
+async function until(label, condition, timeout = 7000) {
+  const start = Date.now();
+  let lastError;
+  do {
+    try {
+      const result = await condition();
+      if (result) return result;
+    } catch (error) {
+      lastError = error;
+    }
+    await delay(55);
+  } while (Date.now() - start < timeout);
+  throw new Error('Timed out: ' + label + (lastError ? ' (' + lastError.message + ')' : ''));
+}
+
+function input(contents, keyCode, modifiers = []) {
+  contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+  if (keyCode === 'Enter' && modifiers.length === 0) contents.sendInputEvent({ type: 'char', keyCode: '\r' });
+  contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+}
+
+function click(contents, x, y, button = 'left') {
+  contents.sendInputEvent({ type: 'mouseMove', x, y });
+  for (const type of ['mouseDown', 'mouseUp']) contents.sendInputEvent({ type, x, y, button, clickCount: 1 });
+}
+
+module.exports = async function smoke(browser) {
+  const base = process.env.AFARI_TEST_BASE;
+  await until('window and renderers', () => browser.armed && !browser.chrome.isLoading() && !browser.popup.isLoading());
+  const chrome = script => browser.chrome.executeJavaScript(script);
+  if (process.env.AFARI_TEST_SCALE) assert.equal(await chrome('devicePixelRatio'), Number(process.env.AFARI_TEST_SCALE));
+  if (process.env.AFARI_TEST_REDUCED) assert.equal(await chrome('matchMedia("(prefers-reduced-motion: reduce)").matches'), true);
+  const overlay = script => browser.popup.executeJavaScript(script);
+  if (process.env.AFARI_TEST_RESTORE === '1') {
+    await until('restored active tab loaded', () => browser.active?.title === 'Cool glass' && !browser.active.loading);
+    assert.deepEqual(browser.tabs.map(({ url }) => new URL(url).pathname), ['/cool', '/warm']);
+    assert.equal(browser.preferences.compact, true);
+    assert.equal(browser.preferences.engine, 'bing');
+    assert.equal(await chrome('document.querySelectorAll(".tab-row").length'), 2);
+    console.log('PASS profile and tab order restored in a fresh Electron process');
+    browser.win.close();
+    return;
+  }
+
+  const searchPath = '/search-test';
+  let searched = '';
+  browser.webSession.webRequest.onBeforeRequest({ urls: ['https://duckduckgo.com/*'] }, (details, callback) => {
+    searched = new URL(details.url).searchParams.get('q');
+    callback({ redirectURL: base + searchPath });
+  });
+
+  await until('new window search focused', () => overlay('document.activeElement?.id === "query"'));
+  input(browser.popup, 'Escape');
+  await until('escape reveals empty window', () => !browser.overlay && !browser.layer.getVisible());
+  await chrome('document.querySelector(".empty button").click()');
+  async function submit(query) {
+    await until('query input', () => overlay('document.activeElement?.id === "query"'));
+    await browser.popup.insertText(query);
+    await until('typed query', () => overlay('document.querySelector("#query").value').then(value => value === query));
+    input(browser.popup, 'Enter');
+  }
+  await submit(base + '/warm');
+  await until('address opened and titled', () => browser.active?.title === 'Warm glass' && !browser.active.loading);
+  const warm = browser.active;
+  await until('favicon decoded in shell', () => chrome('Boolean(document.querySelector(".favicon img")?.naturalWidth)'));
+  assert.equal(await warm.contents.executeJavaScript('typeof require + ":" + typeof window.afari'), 'undefined:undefined');
+
+  async function menuAt(x, y, command) {
+    await until('previous panel dismissed', () => !browser.overlay && !browser.layer.getVisible());
+    click(browser.active.contents, x, y, 'right');
+    await until('native context event: ' + command, () => browser.overlay?.groups?.flat().some(item => item.id === command));
+    await until('menu in overlay', () => overlay('document.querySelector("#panel").classList.contains("is-open")'));
+    assert.equal(await overlay(`Boolean(document.querySelector('[data-command="${command}"]'))`), true);
+  }
+  const dismiss = async () => {
+    input(browser.popup, 'Escape');
+    await until('panel dismissed', () => !browser.overlay && !browser.layer.getVisible());
+  };
+  await menuAt(330, 210, 'copy-page');
+  await until('real page screenshot in glass', () => browser.validBackdrop());
+  await delay(270);
+  const warmGlass = (await browser.popup.capturePage()).toPNG();
+  input(browser.popup, 'Down');
+  await until('first keyboard-selected menu row', () => overlay('document.activeElement.dataset.command === "reload"'));
+  input(browser.popup, 'Down');
+  await until('second keyboard-selected menu row', () => overlay('document.activeElement.dataset.command === "copy-page"'));
+  input(browser.popup, 'Enter');
+  await until('keyboard closes menu', () => !browser.overlay);
+  assert.equal(await clipboard.readText(), base + '/warm');
+  console.log('PASS start, focus, URL, favicon, page isolation, context-keyboard copy');
+
+  await menuAt(43, 30, 'open-link');
+  await overlay('document.querySelector("[data-command=open-link]").click()');
+  await until('context opened local link in new tab', () => browser.active?.title === 'Cool glass');
+  const cool = browser.active;
+  await menuAt(330, 210, 'copy-page');
+  await until('new backdrop from cool tab', () => browser.validBackdrop());
+  await delay(270);
+  const coolGlass = (await browser.popup.capturePage()).toPNG();
+  assert.notDeepEqual(warmGlass, coolGlass);
+  if (process.env.AFARI_TEST_ARTIFACTS) {
+    fs.mkdirSync(process.env.AFARI_TEST_ARTIFACTS, { recursive: true });
+    fs.writeFileSync(path.join(process.env.AFARI_TEST_ARTIFACTS, 'warm.png'), warmGlass);
+    fs.writeFileSync(path.join(process.env.AFARI_TEST_ARTIFACTS, 'cool.png'), coolGlass);
+    if (process.platform === 'linux') {
+      execFileSync('import', ['-window', 'root', path.join(process.env.AFARI_TEST_ARTIFACTS, 'window.png')]);
+    }
+  }
+  click(browser.popup, 80, 90);
+  await until('outside click dismisses menu', () => !browser.overlay && !browser.layer.getVisible());
+  await menuAt(40, 154, 'copy-image');
+  await overlay('document.querySelector("[data-command=copy-image]").click()');
+  await until('image copied', () => clipboard.has('image/png'));
+  await cool.contents.executeJavaScript(`const r=document.createRange();r.selectNodeContents(document.querySelector("p"));
+    const sel=getSelection();sel.removeAllRanges();sel.addRange(r);`);
+  await menuAt(56, 100, 'search-selection');
+  await dismiss();
+  await clipboard.writeText('pasted text');
+  await cool.contents.executeJavaScript('document.querySelector("input").focus()');
+  await menuAt(56, 67, 'paste');
+  await overlay('document.querySelector("[data-command=paste]").click()');
+  await until('editable context paste', () => cool.contents.executeJavaScript('document.querySelector("input").value').then(value => value === 'pasted text'));
+  console.log('PASS link, image, selection and editable menus, outside dismissal, changing page glass');
+
+  input(cool.contents, 'T', ['control']);
+  await submit('северное сияние');
+  await until('search engine request routed to results fixture', () => browser.active?.title === 'Search results');
+  assert.equal(searched, 'северное сияние');
+  input(browser.active.contents, 'W', ['control']);
+  await until('close with shortcut', () => browser.active === cool);
+  input(cool.contents, 'L', ['control']);
+  await until('focus address from page', () => chrome('document.activeElement.id === "address"'));
+  await browser.chrome.insertText(base + '/warm');
+  input(browser.chrome, 'Enter');
+  await until('address replaced current tab', () => cool.title === 'Warm glass');
+  input(cool.contents, 'Left', ['alt']);
+  await until('back navigation', () => cool.title === 'Cool glass');
+  input(cool.contents, 'Right', ['alt']);
+  await until('forward navigation', () => cool.title === 'Warm glass');
+  input(cool.contents, 'Left', ['alt']);
+  await until('second back navigation', () => cool.title === 'Cool glass');
+  console.log('PASS Ctrl+T, search routing, Ctrl+W, Ctrl+L, back and forward');
+
+  await chrome(`(() => {
+    const [first, second] = document.querySelectorAll('.tab-row');
+    const transfer = new DataTransfer();
+    first.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }));
+    second.dispatchEvent(new DragEvent('dragover', { bubbles: true, dataTransfer: transfer, clientY: second.getBoundingClientRect().bottom - 2 }));
+    second.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
+    first.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: transfer }));
+  })()`);
+  await until('tab drag reorders', () => browser.tabs[0] === cool && browser.tabs[1] === warm);
+  await chrome(`document.querySelector('.tab-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 94, clientY: 117 }))`);
+  await until('tab menu', () => browser.overlay?.groups[0][0].id === 'duplicate');
+  await dismiss();
+  await chrome('document.querySelector("[data-action=compact]").click()');
+  await until('compacted viewport aligned', () => browser.frame.x === 66);
+  browser.win.setSize(930, 650);
+  await until('page viewport fills resized window', () => browser.active.view.getBounds().width === 852);
+  for (let count = 0; count < 10; count++) browser.act(count % 2 ? 'previous-tab' : 'next-tab');
+  assert.equal(browser.active, cool);
+  await cool.contents.executeJavaScript('window.scrollTo(0, 100)');
+  assert(await cool.contents.executeJavaScript('window.scrollY > 0'));
+  console.log('PASS tab drag, tab menu, compact mode, rapid switching, resize, scroll');
+
+  await chrome('document.querySelector("[data-action=settings]").click()');
+  await until('settings sheet', () => overlay('Boolean(document.querySelector("select"))'));
+  await overlay(`const engine=document.querySelector('select');engine.value='bing';engine.dispatchEvent(new Event('change'));`);
+  await until('changed settings', () => browser.preferences.engine === 'bing');
+  await dismiss();
+  await chrome('document.querySelector("[data-action=downloads]").click()');
+  await until('downloads sheet', () => overlay('Boolean(document.querySelector(".no-downloads"))'));
+  await dismiss();
+  const downloadPath = path.join(process.env.AFARI_TEST_PROFILE, 'download-test.png');
+  browser.webSession.prependOnceListener('will-download', (_event, download) => download.setSavePath(downloadPath));
+  cool.contents.downloadURL(base + '/icon.png');
+  await until('download completes', () => browser.downloads[0]?.state === 'completed');
+  assert.deepEqual(fs.readFileSync(downloadPath), fs.readFileSync(path.join(__dirname, '../src/chrome/icon.png')));
+
+  if (process.env.AFARI_TEST_PUBLIC === '1') {
+    if (process.env.HTTPS_PROXY) await browser.webSession.setProxy({ proxyRules: process.env.HTTPS_PROXY });
+    for (const [url, title] of [['https://github.com/', 'GitHub'], ['https://nodejs.org/', 'Node.js']]) {
+      const tab = browser.createTab(url);
+      await until('ordinary HTTPS site ' + url, () => tab.title.includes(title) || tab.error, 12000);
+      assert.equal(tab.error, '', 'HTTPS site ' + url + ' failed');
+      const result = await tab.contents.executeJavaScript('document.body.innerText.trim().length');
+      assert(result > 50);
+      browser.closeTab(tab);
+      console.log('PASS ordinary HTTPS site ' + url);
+    }
+  }
+
+  browser.closeTab(warm);
+  browser.closeTab(cool);
+  await until('last tab automatically opens focused search', () => browser.overlay?.kind === 'search' &&
+    overlay('document.activeElement?.id === "query"'));
+  await dismiss();
+  const coolRestored = browser.createTab(base + '/cool');
+  browser.createTab(base + '/warm', false);
+  await until('final state ready to save', () => coolRestored.title === 'Cool glass');
+  console.log('PASS settings, downloads panel, closing last tab, preparing session for restart');
+  browser.win.close();
+};

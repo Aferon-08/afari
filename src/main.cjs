@@ -1,0 +1,677 @@
+'use strict';
+
+const { app, BrowserWindow, WebContentsView, Menu, clipboard, ipcMain, session, shell } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const { webUrl, searchUrl, resolveInput, restoreProfile } = require('./model.cjs');
+const { pageMenu, tabMenu } = require('./menus.cjs');
+const { readFavicon } = require('./favicon.cjs');
+
+const smoke = !app.isPackaged && process.argv.includes('--afari-smoke');
+if (smoke && process.env.AFARI_TEST_PROFILE) app.setPath('userData', process.env.AFARI_TEST_PROFILE);
+app.enableSandbox();
+if (process.platform === 'win32') app.setAppUserModelId('io.afari.browser');
+Menu.setApplicationMenu(null);
+
+const uiPreferences = {
+  preload: path.join(__dirname, 'preload.cjs'),
+  contextIsolation: true,
+  sandbox: true,
+  nodeIntegration: false,
+  devTools: false,
+  spellcheck: false
+};
+
+class Browser {
+  constructor() {
+    this.tabs = [];
+    this.downloads = [];
+    this.serial = 0;
+    this.active = null;
+    this.overlay = null;
+    this.overlayRevision = 0;
+    this.armed = false;
+    this.closed = false;
+    this.pendingClose = null;
+    this.lastAmbient = '';
+    this.frame = { x: 0, y: 0, width: 0, height: 0 };
+    this.profileFile = path.join(app.getPath('userData'), 'afari-state.json');
+    let saved;
+    try {
+      saved = JSON.parse(fs.readFileSync(this.profileFile, 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') console.error('Unable to read Afari state:', error.message);
+    }
+    this.preferences = restoreProfile(saved);
+    this.railWidth = this.preferences.compact ? 66 : 248;
+    this.webSession = session.fromPartition('persist:afari-sites');
+    this.webSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    this.webSession.setPermissionCheckHandler(() => false);
+    this.webSession.setDisplayMediaRequestHandler((_request, callback) => callback({}));
+    this.webSession.on('will-download', (_event, download) => this.trackDownload(download));
+
+    this.win = new BrowserWindow({
+      width: 1320, height: 860, minWidth: 720, minHeight: 480,
+      frame: false, show: false, backgroundColor: '#14232a',
+      title: 'Afari',
+      icon: path.join(__dirname, 'chrome', 'icon.png'),
+      webPreferences: uiPreferences
+    });
+    this.layer = new WebContentsView({ webPreferences: uiPreferences });
+    this.layer.setBackgroundColor('#00000000');
+    this.layer.setVisible(false);
+    this.win.contentView.addChildView(this.layer);
+    this.chrome = this.win.webContents;
+    this.popup = this.layer.webContents;
+
+    for (const contents of [this.chrome, this.popup]) {
+      contents.on('will-frame-navigate', event => event.preventDefault());
+      contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      contents.on('before-input-event', (event, input) => this.shortcut(event, input));
+    }
+    const trusted = (event, contents) => event.sender === contents
+      && event.senderFrame === contents.mainFrame;
+    ipcMain.on('afari:ready', event => {
+      if (trusted(event, this.chrome)) this.update();
+      if (trusted(event, this.popup) && this.overlay) this.sendOverlay();
+    });
+    ipcMain.on('afari:action', (event, action, payload) => {
+      if (trusted(event, this.chrome) || trusted(event, this.popup)) this.act(action, payload);
+    });
+
+    this.chrome.loadFile(path.join(__dirname, 'chrome', 'index.html'));
+    this.popup.loadFile(path.join(__dirname, 'chrome', 'overlay.html'));
+    this.win.on('resize', () => this.layout());
+    this.win.on('maximize', () => this.update());
+    this.win.on('unmaximize', () => this.update());
+    this.win.on('focus', () => this.update());
+    this.win.on('close', () => {
+      this.closed = true;
+      clearTimeout(this.saveTimer);
+      clearTimeout(this.pendingClose);
+      clearInterval(this.captureTimer);
+      clearInterval(this.ambientTimer);
+      clearTimeout(this.railTimer);
+      this.save();
+    });
+    this.win.on('closed', () => {
+      for (const tab of this.tabs) tab.contents.close();
+      this.popup.close();
+    });
+    this.win.once('ready-to-show', () => {
+      this.win.show();
+      this.armed = true;
+      if (!this.active) this.openOverlay('search');
+      else this.focusPage();
+    });
+
+    if (this.preferences.restore) {
+      const urls = this.preferences.tabs;
+      urls.forEach(url => this.createTab(url, false));
+      if (urls.length) this.selectTab(this.tabs[this.preferences.activeIndex] || this.tabs[0]);
+    }
+    this.layout();
+    this.ambientTimer = setInterval(() => this.captureAmbient(), 1350);
+  }
+
+  send(contents, data) {
+    if (!contents.isDestroyed()) contents.send('afari:update', data);
+  }
+
+  update() {
+    if (this.closed) return;
+    const active = this.active;
+    const nav = active?.contents.navigationHistory;
+    this.send(this.chrome, {
+      type: 'state',
+      tabs: this.tabs.map(({ id, url, title, icon, loading }) => ({ id, url, title, icon, loading })),
+      active: active?.id,
+      back: nav?.canGoBack(),
+      forward: nav?.canGoForward(),
+      error: active?.error,
+      compact: this.preferences.compact,
+      maximized: this.win.isMaximized()
+    });
+  }
+
+  // A native child view has a rectangular clip. Keep the viewport fixed while
+  // the rail moves, then resize it once to avoid repeated page reflows.
+  layout() {
+    if (this.closed) return;
+    const [width, height] = this.win.getContentSize();
+    const x = this.railWidth;
+    const next = { x, y: 71, width: Math.max(0, width - x - 12), height: Math.max(0, height - 83) };
+    const changed = Object.keys(next).some(key => this.frame[key] !== next[key]);
+    if (changed) {
+      this.frame = next;
+      this.lastBackdrop = null;
+    }
+    if (this.active) {
+      this.active.view.setBounds(this.frame);
+      this.active.view.setVisible(!this.active.error);
+    }
+    this.layer.setBounds({ x: 0, y: 0, width, height });
+    if (this.overlay && changed) this.sendOverlay();
+  }
+
+  createTab(url, select = true) {
+    if (!webUrl(url) || this.tabs.length >= 60) return;
+    const view = new WebContentsView({
+      webPreferences: {
+        session: this.webSession,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        webSecurity: true,
+        devTools: false
+      }
+    });
+    view.setBackgroundColor('#ffffff');
+    view.setBorderRadius(12);
+    const contents = view.webContents;
+    const tab = { id: ++this.serial, view, contents, url, title: '', icon: '', loading: false, error: '' };
+    this.tabs.push(tab);
+
+    const change = () => {
+      if (!this.tabs.includes(tab)) return;
+      this.update();
+      this.scheduleSave();
+    };
+    const didNavigate = (_event, newUrl) => {
+      const safe = webUrl(newUrl);
+      if (safe) tab.url = safe;
+      tab.error = '';
+      if (tab === this.active) this.layout();
+      change();
+    };
+    contents.on('will-frame-navigate', (event, details) => {
+      // Electron places navigation details on the event in newer releases.
+      const navigation = details && typeof details === 'object' ? details : event;
+      if (navigation.isMainFrame && !webUrl(navigation.url)) event.preventDefault();
+    });
+    contents.on('will-redirect', (event, url) => {
+      if (typeof url === 'string' && !webUrl(url)) event.preventDefault();
+      else if (event.url && !webUrl(event.url)) event.preventDefault();
+    });
+    contents.setWindowOpenHandler(({ url: target, disposition }) => {
+      if (webUrl(target)) {
+        this.createTab(target, disposition !== 'background-tab');
+        if (disposition !== 'background-tab') this.closeOverlay();
+      }
+      return { action: 'deny' };
+    });
+    contents.on('will-attach-webview', event => event.preventDefault());
+    contents.on('did-navigate', didNavigate);
+    contents.on('did-navigate-in-page', (event, url, main) => {
+      if (main) didNavigate(event, url);
+    });
+    contents.on('page-title-updated', (_event, title) => {
+      tab.title = title.slice(0, 512);
+      change();
+    });
+    contents.on('page-favicon-updated', async (_event, icons) => {
+      const current = Symbol();
+      tab.iconRequest = current;
+      const image = await readFavicon(this.webSession, icons);
+      if (tab.iconRequest === current && this.tabs.includes(tab)) {
+        tab.icon = image;
+        change();
+      }
+    });
+    contents.on('did-start-loading', () => {
+      tab.loading = true;
+      tab.error = '';
+      if (tab === this.active) this.layout();
+      change();
+    });
+    contents.on('did-stop-loading', () => {
+      tab.loading = false;
+      change();
+      if (tab === this.active) this.captureAmbient();
+    });
+    contents.on('did-fail-load', (_event, code, description, _url, main) => {
+      if (!main || code === -3) return;
+      tab.error = description;
+      if (tab === this.active) this.layout();
+      change();
+    });
+    contents.on('render-process-gone', () => {
+      tab.error = 'Процесс страницы завершился';
+      if (tab === this.active) this.layout();
+      change();
+    });
+    contents.on('before-input-event', (event, input) => {
+      if (tab === this.active) this.shortcut(event, input);
+    });
+    contents.on('context-menu', (_event, params) => {
+      if (tab !== this.active) return;
+      this.openOverlay('menu', {
+        tabId: tab.id, params,
+        x: this.frame.x + params.x, y: this.frame.y + params.y,
+        groups: pageMenu(params, contents.navigationHistory)
+      });
+    });
+
+    if (select) this.selectTab(tab);
+    this.navigate(tab, url);
+    change();
+    return tab;
+  }
+
+  navigate(tab, url) {
+    if (!tab || !webUrl(url)) return;
+    tab.url = url;
+    tab.title = '';
+    tab.icon = '';
+    tab.iconRequest = null;
+    tab.error = '';
+    tab.contents.loadURL(url).catch(() => {});
+    this.update();
+    this.scheduleSave();
+  }
+
+  selectTab(tab) {
+    if (!tab || tab === this.active) return;
+    if (this.active) this.win.contentView.removeChildView(this.active.view);
+    this.active = tab;
+    this.lastAmbient = '';
+    this.lastBackdrop = null;
+    this.send(this.chrome, { type: 'ambient', image: '' });
+    this.win.contentView.addChildView(tab.view);
+    this.win.contentView.addChildView(this.layer);
+    this.layout();
+    this.focusPage();
+    this.captureAmbient();
+    this.update();
+    this.scheduleSave();
+  }
+
+  closeTab(tab, showSearch = true) {
+    const index = this.tabs.indexOf(tab);
+    if (index < 0) return;
+    if (tab === this.active) {
+      this.win.contentView.removeChildView(tab.view);
+      this.active = null;
+    }
+    this.tabs.splice(index, 1);
+    tab.contents.close();
+    if (!this.active) {
+      const next = this.tabs[index] || this.tabs.at(-1);
+      if (next) this.selectTab(next);
+      else {
+        this.lastBackdrop = null;
+        this.send(this.chrome, { type: 'ambient', image: '' });
+        if (showSearch) this.openOverlay('search');
+      }
+    }
+    this.update();
+    this.scheduleSave();
+  }
+
+  reorder(tab, target, after) {
+    if (!tab || !target || tab === target) return;
+    this.tabs.splice(this.tabs.indexOf(tab), 1);
+    this.tabs.splice(this.tabs.indexOf(target) + Number(after), 0, tab);
+    this.update();
+    this.scheduleSave();
+  }
+
+  focusPage() {
+    if (!this.overlay && this.armed && !this.closed) {
+      if (this.active && !this.active.error) this.active.contents.focus();
+      else this.chrome.focus();
+    }
+  }
+
+  openOverlay(kind, details = {}) {
+    if (this.closed) return;
+    const revision = ++this.overlayRevision;
+    clearTimeout(this.pendingClose);
+    clearInterval(this.captureTimer);
+    this.overlay = { kind, revision, ...details };
+    const existing = this.validBackdrop();
+    if (existing || !this.active || this.active.error) this.showOverlay();
+    else {
+      this.captureBackdrop().finally(() => {
+        if (this.overlay?.revision === revision) this.showOverlay();
+      });
+      // A hung or slow site must not delay the browser controls.
+      setTimeout(() => {
+        if (this.overlay?.revision === revision && !this.overlay.visible) this.showOverlay();
+      }, 110);
+    }
+    this.captureTimer = setInterval(() => this.captureBackdrop(), 240);
+  }
+
+  showOverlay() {
+    this.overlay.visible = true;
+    this.sendOverlay();
+    this.layer.setVisible(true);
+    this.popup.focus();
+  }
+
+  closeOverlay() {
+    if (!this.overlay) return;
+    this.overlay = null;
+    clearInterval(this.captureTimer);
+    this.send(this.popup, { type: 'close' });
+    this.pendingClose = setTimeout(() => {
+      if (!this.overlay) {
+        this.layer.setVisible(false);
+        this.focusPage();
+      }
+    }, 165);
+  }
+
+  validBackdrop() {
+    return this.active && this.lastBackdrop?.tab === this.active ? this.lastBackdrop.image : '';
+  }
+
+  sendOverlay() {
+    if (!this.overlay) return;
+    const { kind, revision, x, y, groups } = this.overlay;
+    this.send(this.popup, {
+      type: 'overlay', kind, revision, x, y, groups,
+      frame: this.frame, image: this.validBackdrop(),
+      engine: this.preferences.engine, restore: this.preferences.restore,
+      downloads: this.downloads.map(({ id, name, state, received, total }) => ({ id, name, state, received, total }))
+    });
+  }
+
+  async captureBackdrop() {
+    const tab = this.active;
+    const frame = this.frame;
+    if (this.backdropBusy || !tab || tab.error || tab.contents.isDestroyed()) return;
+    this.backdropBusy = true;
+    try {
+      const shot = await tab.contents.capturePage();
+      if (shot.isEmpty() || tab !== this.active || this.closed || frame !== this.frame) return;
+      const shotWidth = shot.getSize().width;
+      const image = (shotWidth > 1000 ? shot.resize({ width: 1000 }) : shot).toJPEG(68).toString('base64');
+      this.lastBackdrop = { tab, image: 'data:image/jpeg;base64,' + image };
+      if (this.overlay?.visible) this.sendOverlay();
+    } catch {
+      // Compositor captures can be interrupted when a tab closes.
+    } finally {
+      this.backdropBusy = false;
+    }
+  }
+
+  async captureAmbient() {
+    const tab = this.active;
+    if (this.ambientBusy || !tab || tab.error || tab.contents.isDestroyed()) return;
+    this.ambientBusy = true;
+    try {
+      const shot = await tab.contents.capturePage();
+      if (shot.isEmpty() || tab !== this.active || this.closed) return;
+      const image = 'data:image/jpeg;base64,' + shot.resize({ width: 96 }).toJPEG(65).toString('base64');
+      if (image !== this.lastAmbient) {
+        this.lastAmbient = image;
+        this.send(this.chrome, { type: 'ambient', image });
+      }
+    } catch {
+      // A newly switched or closed tab may have no composited frame.
+    } finally {
+      this.ambientBusy = false;
+    }
+  }
+
+  scheduleSave() {
+    if (this.closed) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.save(), 250);
+  }
+
+  save() {
+    const { restore, engine, compact } = this.preferences;
+    const contents = {
+      restore, engine, compact,
+      active: restore ? this.active?.url : null,
+      activeIndex: restore ? this.tabs.indexOf(this.active) : -1,
+      tabs: restore ? this.tabs.map(({ url }) => ({ url })) : []
+    };
+    try {
+      fs.writeFileSync(this.profileFile + '.tmp', JSON.stringify(contents, null, 2), { mode: 0o600 });
+      fs.renameSync(this.profileFile + '.tmp', this.profileFile);
+    } catch (error) {
+      console.error('Unable to save Afari state:', error.message);
+    }
+  }
+
+  trackDownload(download) {
+    const record = {
+      id: ++this.serial, name: download.getFilename(), state: 'progressing',
+      received: 0, total: download.getTotalBytes(), download, path: ''
+    };
+    this.downloads.unshift(record);
+    download.on('updated', (_event, state) => {
+      record.state = state;
+      record.received = download.getReceivedBytes();
+      if (this.overlay?.kind === 'downloads') this.sendOverlay();
+    });
+    download.once('done', (_event, state) => {
+      record.state = state;
+      record.path = state === 'completed' ? download.getSavePath() : '';
+      record.download = null;
+      if (this.overlay?.kind === 'downloads') this.sendOverlay();
+    });
+  }
+
+  toggleRail() {
+    this.preferences.compact = !this.preferences.compact;
+    this.update();
+    this.scheduleSave();
+    clearTimeout(this.railTimer);
+    this.railTimer = setTimeout(() => {
+      this.railWidth = this.preferences.compact ? 66 : 248;
+      this.layout();
+    }, 200);
+  }
+
+  shortcut(event, input) {
+    if (input.type !== 'keyDown') return;
+    const key = input.key.toLowerCase();
+    let action;
+    if (this.overlay && key === 'escape') action = 'dismiss';
+    else if (input.control && !input.alt) {
+      action = {
+        t: 'new', w: 'close-active', l: 'address-focus', r: 'reload', j: 'downloads',
+        '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'zoom-reset',
+        tab: input.shift ? 'previous-tab' : 'next-tab'
+      }[key];
+      if (!action && /^\d$/.test(key) && key !== '0') action = 'number-tab';
+    } else if (input.alt) action = { arrowleft: 'back', arrowright: 'forward' }[key];
+    else if (key === 'f5') action = 'reload';
+    if (!action) return;
+    event.preventDefault();
+    this.act(action, Number(key));
+  }
+
+  act(name, payload) {
+    const active = this.active;
+    const tabById = id => this.tabs.find(tab => tab.id === id);
+    switch (name) {
+      case 'new':
+        this.openOverlay('search');
+        break;
+      case 'dismiss':
+        this.closeOverlay();
+        break;
+      case 'submit': {
+        const url = typeof payload === 'string' && resolveInput(payload.slice(0, 8192), this.preferences.engine);
+        if (!url || this.overlay?.kind !== 'search') return;
+        if (this.createTab(url)) this.closeOverlay();
+        break;
+      }
+      case 'address': {
+        const url = typeof payload === 'string' && resolveInput(payload.slice(0, 8192), this.preferences.engine);
+        if (!url) return;
+        if (active) this.navigate(active, url);
+        else this.createTab(url);
+        this.focusPage();
+        break;
+      }
+      case 'address-focus':
+        this.closeOverlay();
+        this.layer.setVisible(false);
+        this.chrome.focus();
+        this.send(this.chrome, { type: 'address-focus' });
+        clearTimeout(this.pendingClose);
+        break;
+      case 'tab':
+        this.selectTab(tabById(payload));
+        break;
+      case 'next-tab':
+      case 'previous-tab': {
+        if (!this.tabs.length) return;
+        const direction = name === 'next-tab' ? 1 : -1;
+        const index = (this.tabs.indexOf(active) + direction + this.tabs.length) % this.tabs.length;
+        this.closeOverlay();
+        this.selectTab(this.tabs[index]);
+        break;
+      }
+      case 'number-tab':
+        this.closeOverlay();
+        this.selectTab(payload === 9 ? this.tabs.at(-1) : this.tabs[payload - 1]);
+        break;
+      case 'close-active':
+        this.closeOverlay();
+        this.closeTab(active);
+        break;
+      case 'close-tab':
+        this.closeTab(tabById(payload));
+        break;
+      case 'reorder':
+        if (payload) this.reorder(tabById(payload.source), tabById(payload.target), payload.after === true);
+        break;
+      case 'tab-menu': {
+        const tab = tabById(payload?.id);
+        if (!tab) return;
+        this.openOverlay('menu', {
+          tabId: tab.id, x: Number(payload.x) || 0, y: Number(payload.y) || 0,
+          groups: tabMenu(this.tabs.length > 1)
+        });
+        break;
+      }
+      case 'command':
+        this.runMenu(payload);
+        break;
+      case 'compact':
+        this.toggleRail();
+        break;
+      case 'back':
+        active?.contents.navigationHistory.goBack();
+        break;
+      case 'forward':
+        active?.contents.navigationHistory.goForward();
+        break;
+      case 'reload':
+        if (active?.error) this.navigate(active, active.url);
+        else active?.contents.reload();
+        break;
+      case 'zoom-in':
+      case 'zoom-out':
+      case 'zoom-reset':
+        if (active) {
+          const delta = name === 'zoom-in' ? 0.1 : -0.1;
+          const zoom = Math.min(3, Math.max(0.5, active.contents.getZoomFactor() + delta));
+          active.contents.setZoomFactor(name === 'zoom-reset' ? 1 : zoom);
+        }
+        break;
+      case 'downloads':
+      case 'settings':
+        this.openOverlay(name);
+        break;
+      case 'settings-engine':
+        if (['duckduckgo', 'google', 'bing'].includes(payload)) {
+          this.preferences.engine = payload;
+          this.scheduleSave();
+          this.sendOverlay();
+        }
+        break;
+      case 'settings-restore':
+        this.preferences.restore = payload === true;
+        this.scheduleSave();
+        this.sendOverlay();
+        break;
+      case 'download-reveal': {
+        const record = this.downloads.find(entry => entry.id === payload);
+        if (record?.path) shell.showItemInFolder(record.path);
+        break;
+      }
+      case 'download-cancel':
+        this.downloads.find(entry => entry.id === payload)?.download?.cancel();
+        break;
+      case 'minimize':
+        this.win.minimize();
+        break;
+      case 'maximize':
+        if (this.win.isMaximized()) this.win.unmaximize();
+        else this.win.maximize();
+        break;
+      case 'close-window':
+        this.win.close();
+        break;
+    }
+  }
+
+  runMenu(action) {
+    const current = this.overlay;
+    if (current?.kind !== 'menu') return;
+    if (!current.groups.flat().some(item => item.id === action && item.enabled)) return;
+    const tab = this.tabs.find(tab => tab.id === current.tabId);
+    if (!tab) return;
+    const { contents } = tab;
+    const params = current.params;
+    const commands = {
+      'back': () => contents.navigationHistory.goBack(),
+      'forward': () => contents.navigationHistory.goForward(),
+      'reload': () => contents.reload(),
+      'copy-page': () => clipboard.writeText(tab.url),
+      'save-page': () => contents.downloadURL(tab.url),
+      'open-link': () => this.createTab(params.linkURL),
+      'copy-link': () => clipboard.writeText(params.linkURL),
+      'open-image': () => this.createTab(params.srcURL),
+      'copy-image': () => contents.copyImageAt(params.x, params.y),
+      'copy-image-url': () => clipboard.writeText(params.srcURL),
+      'save-image': () => { if (webUrl(params.srcURL)) contents.downloadURL(params.srcURL); },
+      'search-selection': () => this.createTab(searchUrl(params.selectionText.trim().slice(0, 2048), this.preferences.engine)),
+      'undo': () => contents.undo(),
+      'cut': () => contents.cut(),
+      'copy': () => contents.copy(),
+      'paste': () => contents.paste(),
+      'select-all': () => contents.selectAll(),
+      'duplicate': () => this.createTab(tab.url),
+      'copy-tab-url': () => clipboard.writeText(tab.url),
+      'move-left': () => this.reorder(tab, this.tabs[this.tabs.indexOf(tab) - 1], false),
+      'move-right': () => this.reorder(tab, this.tabs[this.tabs.indexOf(tab) + 1], true),
+      'close-others': () => {
+        this.selectTab(tab);
+        for (const other of [...this.tabs]) if (other !== tab) this.closeTab(other, false);
+      },
+      'close-tab': () => this.closeTab(tab)
+    };
+    this.closeOverlay();
+    commands[action]?.();
+  }
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  let browser;
+  app.on('second-instance', () => {
+    if (browser && !browser.win.isDestroyed()) {
+      if (browser.win.isMinimized()) browser.win.restore();
+      browser.win.focus();
+    }
+  });
+  app.on('window-all-closed', () => app.quit());
+  app.whenReady().then(async () => {
+    browser = new Browser();
+    if (smoke) await require('../tests/app-smoke.cjs')(browser);
+  }).catch(error => {
+    console.error(error);
+    app.exit(1);
+  });
+}

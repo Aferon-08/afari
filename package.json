@@ -1,0 +1,47 @@
+{
+  "name": "afari",
+  "productName": "Afari",
+  "version": "0.1.0",
+  "description": "A personal browser with a glass interface",
+  "main": "src/main.cjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.cjs",
+    "test:app": "node scripts/smoke.cjs",
+    "build:win": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "io.afari.browser",
+    "artifactName": "Afari-${version}-windows-x64-setup.${ext}",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "buildResources": "assets"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico",
+      "signExecutable": false,
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "script": "assets/installer.nsi",
+      "oneClick": false,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "differentialPackage": false,
+      "useZip": true,
+      "installerLanguages": [
+        "ru_RU",
+        "en_US"
+      ]
+    }
+  }
+}

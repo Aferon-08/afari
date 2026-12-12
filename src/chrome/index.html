@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Afari</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="icons.js"></script>
+  <script defer src="shell.js"></script>
+</head>
+<body class="shell">
+  <div class="ambient" aria-hidden="true"></div>
+  <div class="specular" aria-hidden="true"></div>
+  <aside class="rail glass" aria-label="Вкладки">
+    <div class="brand">
+      <img src="icon.png" alt="">
+      <strong>Afari</strong>
+      <button class="icon rail-switch" data-action="compact" data-icon="sidebar" aria-label="Свернуть боковую панель" title="Боковая панель"></button>
+    </div>
+    <div class="rail-label">ВКЛАДКИ <span id="tab-count">0</span></div>
+    <div id="tab-scroll">
+      <div id="tab-list" role="tablist" aria-label="Открытые вкладки" aria-orientation="vertical">
+        <div id="active-indicator" aria-hidden="true"></div>
+      </div>
+    </div>
+    <button class="new-tab" data-action="new" title="Новая вкладка · Ctrl+T"><span data-icon="new"></span><span class="new-label">Новая вкладка</span><kbd>Ctrl T</kbd></button>
+    <div class="rail-footer">
+      <button class="icon" data-action="settings" title="Настройки" aria-label="Настройки" data-icon="settings"></button>
+      <button class="icon" data-action="downloads" title="Загрузки · Ctrl+J" aria-label="Загрузки" data-icon="download"></button>
+    </div>
+  </aside>
+  <header class="toolbar">
+    <nav class="navigation" aria-label="Навигация">
+      <button class="icon" data-action="back" title="Назад · Alt+←" aria-label="Назад" data-icon="back"></button>
+      <button class="icon" data-action="forward" title="Вперёд · Alt+→" aria-label="Вперёд" data-icon="forward"></button>
+      <button class="icon" data-action="reload" title="Обновить · Ctrl+R" aria-label="Обновить" data-icon="reload"></button>
+    </nav>
+    <form class="address glass" role="search">
+      <span class="address-icon" data-icon="search"></span>
+      <input id="address" type="text" aria-label="Адрес или поиск" placeholder="Поиск или адрес" spellcheck="false" autocomplete="off">
+      <kbd>Ctrl L</kbd>
+    </form>
+    <div class="window-controls" aria-label="Окно">
+      <button class="icon" title="Свернуть" aria-label="Свернуть окно" data-action="minimize" data-icon="minimize"></button>
+      <button class="icon" title="Развернуть или восстановить" aria-label="Развернуть или восстановить окно" data-action="maximize" data-icon="maximize"></button>
+      <button class="icon window-close" title="Закрыть" aria-label="Закрыть окно" data-action="close-window" data-icon="close"></button>
+    </div>
+  </header>
+  <main class="surface" id="surface">
+    <div class="empty" id="empty">
+      <img src="icon.png" alt="">
+      <h1>Куда дальше?</h1>
+      <button class="primary" data-action="new"><span data-icon="search"></span> Открыть поиск <kbd>Ctrl T</kbd></button>
+    </div>
+    <div class="empty" id="error" hidden>
+      <span class="error-icon" data-icon="globe"></span>
+      <h1>Страница недоступна</h1>
+      <p id="error-description"></p>
+      <button class="primary" data-action="reload"><span data-icon="reload"></span> Повторить</button>
+    </div>
+  </main>
+</body>
+</html>
