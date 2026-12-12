@@ -13,9 +13,21 @@
   <div class="ambient" aria-hidden="true"></div>
   <div class="specular" aria-hidden="true"></div>
   <aside class="rail glass" aria-label="Вкладки">
-    <div class="brand">
-      <img src="icon.png" alt="">
-      <strong>Afari</strong>
+  <header class="toolbar">
+    <nav class="navigation" aria-label="Навигация">
+      <button class="icon" data-action="back" title="Назад · Alt+←" aria-label="Назад" data-icon="back"></button>
+      <button class="icon" data-action="forward" title="Вперёд · Alt+→" aria-label="Вперёд" data-icon="forward"></button>
+      <button class="icon" data-action="reload" title="Обновить · Ctrl+R" aria-label="Обновить" data-icon="reload"></button>
+    </nav>
+    <div class="window-controls" aria-label="Окно">
+      <button class="icon" title="Свернуть" aria-label="Свернуть окно" data-action="minimize" data-icon="minimize"></button>
+      <button class="icon" title="Развернуть или восстановить" aria-label="Развернуть или восстановить окно" data-action="maximize" data-icon="maximize"></button>
+      <button class="icon window-close" title="Закрыть" aria-label="Закрыть окно" data-action="close-window" data-icon="close"></button>
+    </div>
+  </header>
+    <div class="rail-tools">
+      <button class="icon" data-action="address-focus" title="Адресная строка · Ctrl+L" aria-label="Адресная строка" data-icon="search"></button>
+      <span class="drag-handle">Afari</span>
       <button class="icon rail-switch" data-action="compact" data-icon="sidebar" aria-label="Свернуть боковую панель" title="Боковая панель"></button>
     </div>
     <div class="rail-label">ВКЛАДКИ <span id="tab-count">0</span></div>
@@ -30,23 +42,6 @@
       <button class="icon" data-action="downloads" title="Загрузки · Ctrl+J" aria-label="Загрузки" data-icon="download"></button>
     </div>
   </aside>
-  <header class="toolbar">
-    <nav class="navigation" aria-label="Навигация">
-      <button class="icon" data-action="back" title="Назад · Alt+←" aria-label="Назад" data-icon="back"></button>
-      <button class="icon" data-action="forward" title="Вперёд · Alt+→" aria-label="Вперёд" data-icon="forward"></button>
-      <button class="icon" data-action="reload" title="Обновить · Ctrl+R" aria-label="Обновить" data-icon="reload"></button>
-    </nav>
-    <form class="address glass" role="search">
-      <span class="address-icon" data-icon="search"></span>
-      <input id="address" type="text" aria-label="Адрес или поиск" placeholder="Поиск или адрес" spellcheck="false" autocomplete="off">
-      <kbd>Ctrl L</kbd>
-    </form>
-    <div class="window-controls" aria-label="Окно">
-      <button class="icon" title="Свернуть" aria-label="Свернуть окно" data-action="minimize" data-icon="minimize"></button>
-      <button class="icon" title="Развернуть или восстановить" aria-label="Развернуть или восстановить окно" data-action="maximize" data-icon="maximize"></button>
-      <button class="icon window-close" title="Закрыть" aria-label="Закрыть окно" data-action="close-window" data-icon="close"></button>
-    </div>
-  </header>
   <main class="surface" id="surface">
     <div class="empty" id="empty">
       <img src="icon.png" alt="">

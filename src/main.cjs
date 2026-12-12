@@ -59,14 +59,19 @@ class Browser {
       icon: path.join(__dirname, 'chrome', 'icon.png'),
       webPreferences: uiPreferences
     });
+    this.bar = new WebContentsView({ webPreferences: uiPreferences });
+    this.bar.setBackgroundColor('#00000000');
+    this.bar.setBorderRadius(19);
+    this.location = this.bar.webContents;
     this.layer = new WebContentsView({ webPreferences: uiPreferences });
     this.layer.setBackgroundColor('#00000000');
     this.layer.setVisible(false);
+    this.win.contentView.addChildView(this.bar);
     this.win.contentView.addChildView(this.layer);
     this.chrome = this.win.webContents;
     this.popup = this.layer.webContents;
 
-    for (const contents of [this.chrome, this.popup]) {
+    for (const contents of [this.chrome, this.popup, this.location]) {
       contents.on('will-frame-navigate', event => event.preventDefault());
       contents.setWindowOpenHandler(() => ({ action: 'deny' }));
       contents.on('before-input-event', (event, input) => this.shortcut(event, input));
@@ -74,13 +79,14 @@ class Browser {
     const trusted = (event, contents) => event.sender === contents
       && event.senderFrame === contents.mainFrame;
     ipcMain.on('afari:ready', event => {
-      if (trusted(event, this.chrome)) this.update();
+      if (trusted(event, this.chrome) || trusted(event, this.location)) this.update();
       if (trusted(event, this.popup) && this.overlay) this.sendOverlay();
     });
     ipcMain.on('afari:action', (event, action, payload) => {
-      if (trusted(event, this.chrome) || trusted(event, this.popup)) this.act(action, payload);
+      if (trusted(event, this.chrome) || trusted(event, this.popup) || trusted(event, this.location)) this.act(action, payload);
     });
 
+    this.location.loadFile(path.join(__dirname, 'chrome', 'address.html'));
     this.chrome.loadFile(path.join(__dirname, 'chrome', 'index.html'));
     this.popup.loadFile(path.join(__dirname, 'chrome', 'overlay.html'));
     this.win.on('resize', () => this.layout());
@@ -99,6 +105,7 @@ class Browser {
     this.win.on('closed', () => {
       for (const tab of this.tabs) tab.contents.close();
       this.popup.close();
+      this.location.close();
     });
     this.win.once('ready-to-show', () => {
       this.win.show();
@@ -124,6 +131,7 @@ class Browser {
     if (this.closed) return;
     const active = this.active;
     const nav = active?.contents.navigationHistory;
+    this.send(this.location, { type: 'location', active: active?.id, url: active?.url || '' });
     this.send(this.chrome, {
       type: 'state', preferences: options(this.preferences),
       tabs: this.tabs.map(({ id, url, title, icon, loading }) => ({ id, url, title, icon, loading })),
@@ -142,7 +150,7 @@ class Browser {
     if (this.closed) return;
     const [width, height] = this.win.getContentSize();
     const x = this.railWidth;
-    const next = { x, y: 71, width: Math.max(0, width - x - 12), height: Math.max(0, height - 83) };
+    const next = { x, y: 10, width: Math.max(0, width - x - 12), height: Math.max(0, height - 22) };
     const changed = Object.keys(next).some(key => this.frame[key] !== next[key]);
     if (changed) {
       this.frame = next;
@@ -153,6 +161,8 @@ class Browser {
       this.active.view.setBounds(this.frame);
       this.active.view.setVisible(!this.active.error);
     }
+    const barWidth = Math.min(608, next.width - 64);
+    this.bar.setBounds({ x: x + Math.round((next.width - barWidth) / 2), y: 19, width: barWidth, height: 38 });
     this.layer.setBounds({ x: 0, y: 0, width, height });
     if (this.overlay && changed) this.sendOverlay();
   }
@@ -287,6 +297,7 @@ class Browser {
     this.lastBackdrop = null;
     this.send(this.chrome, { type: 'ambient', image: '' });
     this.win.contentView.addChildView(tab.view);
+    this.win.contentView.addChildView(this.bar);
     this.win.contentView.addChildView(this.layer);
     this.layout();
     this.focusPage();
@@ -390,7 +401,7 @@ class Browser {
   }
 
   stopFrames() {
-    if (this.stream && !this.stream.isDestroyed()) this.stream.endFrameSubscription();
+    clearTimeout(this.frameTimer);
     this.stream = null;
     this.lastBackdrop = null;
   }
@@ -398,21 +409,31 @@ class Browser {
   startFrames() {
     const tab = this.active;
     if (!tab || tab.error) return;
-    this.stream = tab.contents;
-    let last = 0;
-    this.stream.beginFrameSubscription(false, shot => {
-      const now = performance.now();
-      if (this.stream !== tab.contents || now - last < 15) return;
-      last = now;
-      this.acceptFrame(tab, shot);
-    });
+    const stream = this.stream = { tab };
+    const capture = async () => {
+      if (this.stream !== stream || this.closed || this.win.isDestroyed()) return;
+      const start = performance.now();
+      const region = stream.region;
+      if (region && !this.win.isMinimized()) {
+        try {
+          const shot = await tab.contents.capturePage(region);
+          if (this.stream === stream && region === stream.region) this.acceptFrame(tab, shot, region);
+        } catch {
+          // A resize or navigation can invalidate the compositor surface.
+        }
+      }
+      if (this.stream === stream) {
+        this.frameTimer = setTimeout(capture, Math.max(0, 1000 / 60 - (performance.now() - start)));
+      }
+    };
+    capture();
   }
 
-  acceptFrame(tab, shot) {
+  acceptFrame(tab, shot, region) {
     if (!this.overlay || this.closed || tab !== this.active || shot.isEmpty()) return;
-    // Keep a small BGRA texture. The lens blurs it at display resolution.
-    const texture = shot.resize({ width: Math.min(480, shot.getSize().width), quality: 'good' });
-    const image = { ...texture.getSize(), pixels: texture.toBitmap() };
+    const size = shot.getSize();
+    const texture = shot.resize({ width: Math.min(region ? 240 : 480, size.width), quality: 'good' });
+    const image = { ...texture.getSize(), pixels: texture.toBitmap(), region };
     this.lastBackdrop = { tab, image };
     if (this.overlay.visible) this.send(this.popup, { type: 'frame', image });
   }
@@ -530,6 +551,17 @@ class Browser {
     const active = this.active;
     const tabById = id => this.tabs.find(tab => tab.id === id);
     switch (name) {
+      case 'lens-region': {
+        if (!this.stream || payload.revision !== this.overlay?.revision) return;
+        const { x, y, width, height } = this.frame;
+        const left = Math.max(0, payload.x - x - 48);
+        const top = Math.max(0, payload.y - y - 48);
+        const right = Math.min(width, payload.x + payload.width - x + 48);
+        const bottom = Math.min(height, payload.y + payload.height - y + 48);
+        this.stream.region = right > left && bottom > top
+          ? { x: left, y: top, width: right - left, height: bottom - top } : null;
+        break;
+      }
       case 'new':
         this.openOverlay('search');
         break;
@@ -550,11 +582,16 @@ class Browser {
         this.focusPage();
         break;
       }
+      case 'hide-address':
+        this.bar.setVisible(false);
+        this.focusPage();
+        break;
       case 'address-focus':
+        this.bar.setVisible(true);
         this.closeOverlay();
         this.layer.setVisible(false);
-        this.chrome.focus();
-        this.send(this.chrome, { type: 'address-focus' });
+        this.location.focus();
+        this.send(this.location, { type: 'address-focus' });
         clearTimeout(this.pendingClose);
         break;
       case 'tab':
@@ -618,6 +655,8 @@ class Browser {
         }
         break;
       case 'downloads':
+        this.openOverlay(name, { x: payload?.x, y: payload?.y });
+        break;
       case 'settings':
         this.openOverlay(name);
         break;

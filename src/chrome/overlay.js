@@ -11,6 +11,8 @@ const context = source.getContext('2d');
 const texture = document.createElement('canvas');
 const bitmap = texture.getContext('2d');
 let pendingFrame;
+let region;
+let lastRegion;
 let drawing = false;
 let pointer = { x: 0, y: 0 };
 
@@ -23,6 +25,7 @@ function scheduleFrame(frame) {
     if (!model || panel.hidden) return;
     if (pendingFrame) {
       const { pixels, width, height } = pendingFrame;
+      region = pendingFrame.region;
       pendingFrame = null;
       if (texture.width !== width || texture.height !== height) {
         texture.width = width;
@@ -48,8 +51,8 @@ function scheduleFrame(frame) {
     const strength = preferences.refraction / 100;
     const dx = preferences.motion ? pointer.x * strength : 0;
     const dy = preferences.motion ? pointer.y * strength : 0;
-    const x = frame.x - panel.offsetLeft + 23;
-    const y = frame.y - panel.offsetTop + 23;
+    const x = frame.x + (region?.x || 0) - panel.offsetLeft + 23;
+    const y = frame.y + (region?.y || 0) - panel.offsetTop + 23;
     // Increase magnification progressively towards the bevel.
     for (let ring = 0; ring < 4; ring++) {
       const scale = 1 + strength * (1.7 - ring * .4);
@@ -60,7 +63,7 @@ function scheduleFrame(frame) {
       context.clip();
       context.translate(w / 2 + dx, h / 2 + dy);
       context.scale(scale, scale);
-      context.drawImage(texture, x - w / 2, y - h / 2, frame.width, frame.height);
+      context.drawImage(texture, x - w / 2, y - h / 2, region?.width || frame.width, region?.height || frame.height);
       context.restore();
       if (!strength) break;
     }
@@ -99,10 +102,17 @@ function position() {
   } else if (model.kind === 'settings') {
     top = (innerHeight - height) / 2;
   } else if (model.kind !== 'search') {
-    left = innerWidth - width - 18;
+    left = model.x ?? 19;
+    top = (model.y ?? (innerHeight - 55)) - height - 8;
   }
   left = Math.round(Math.max(gutter, Math.min(left, innerWidth - width - gutter)));
   top = Math.round(Math.max(gutter, Math.min(top, innerHeight - height - gutter)));
+  const bounds = { revision: model.revision, x: left, y: top, width, height };
+  const key = JSON.stringify([bounds, model.frame]);
+  if (lastRegion !== key) {
+    lastRegion = key;
+    act('lens-region', bounds);
+  }
   panel.style.left = left + 'px';
   panel.style.top = top + 'px';
   panel.style.transformOrigin = model.kind === 'menu'

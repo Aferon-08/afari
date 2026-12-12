@@ -116,6 +116,9 @@ module.exports = async function smoke(browser) {
       execFileSync('import', ['-window', 'root', path.join(process.env.AFARI_TEST_ARTIFACTS, 'window.png')]);
     }
   }
+  await overlay(`window.drawn = 0;
+    const upload = bitmap.putImageData.bind(bitmap);
+    bitmap.putImageData = (...args) => { window.drawn++; upload(...args); }; void 0;`);
   let frames = 0;
   const accept = browser.acceptFrame.bind(browser);
   browser.acceptFrame = (...args) => { frames++; accept(...args); };
@@ -123,7 +126,9 @@ module.exports = async function smoke(browser) {
   await delay(1100);
   browser.acceptFrame = accept;
   console.log('Compositor frames in 1.1s:', frames);
-  assert(frames > 6);
+  const drawn = await overlay('window.drawn');
+  console.log('Glass texture updates in 1.1s:', drawn);
+  assert(frames > 6 && drawn > 6);
   click(browser.popup, 80, 90);
   await until('outside click dismisses menu', () => !browser.overlay && !browser.layer.getVisible());
   await menuAt(40, 154, 'copy-image');
@@ -146,10 +151,12 @@ module.exports = async function smoke(browser) {
   assert.equal(searched, 'северное сияние');
   input(browser.active.contents, 'W', ['control']);
   await until('close with shortcut', () => browser.active === cool);
+  await browser.location.executeJavaScript('document.querySelector("button").click()');
+  await until('floating address hidden', () => !browser.bar.getVisible());
   input(cool.contents, 'L', ['control']);
-  await until('focus address from page', () => chrome('document.activeElement.id === "address"'));
-  await browser.chrome.insertText(base + '/warm');
-  input(browser.chrome, 'Enter');
+  await until('focus address from page', () => browser.location.executeJavaScript('document.activeElement.id === "address"'));
+  await browser.location.insertText(base + '/warm');
+  input(browser.location, 'Enter');
   await until('address replaced current tab', () => cool.title === 'Warm glass');
   input(cool.contents, 'Left', ['alt']);
   await until('back navigation', () => cool.title === 'Cool glass');
@@ -192,7 +199,10 @@ module.exports = async function smoke(browser) {
   await until('changed settings', () => browser.preferences.engine === 'bing');
   await dismiss();
   await chrome('document.querySelector("[data-action=downloads]").click()');
+  assert.equal(browser.frame.y, 10);
+  assert.equal(browser.bar.getBounds().y, 19);
   await until('downloads sheet', () => overlay('Boolean(document.querySelector(".no-downloads"))'));
+  assert(await overlay('panel.offsetLeft < 70 && panel.offsetTop > innerHeight / 2'));
   await dismiss();
   const downloadPath = path.join(process.env.AFARI_TEST_PROFILE, 'download-test.png');
   browser.webSession.prependOnceListener('will-download', (_event, download) => download.setSavePath(downloadPath));

@@ -3,8 +3,6 @@
 const { act, subscribe } = window.afari;
 const list = document.querySelector('#tab-list');
 const indicator = document.querySelector('#active-indicator');
-const address = document.querySelector('#address');
-const addressIcon = document.querySelector('.address-icon');
 const rows = new Map();
 let model = { tabs: [] };
 let dragId;
@@ -13,26 +11,14 @@ applyIcons();
 
 document.addEventListener('click', event => {
   const target = event.target.closest('[data-action]');
-  if (target) act(target.dataset.action);
+  if (!target) return;
+  const rect = target.getBoundingClientRect();
+  act(target.dataset.action, { x: rect.left, y: rect.top });
 });
 
 document.addEventListener('pointermove', event => {
   document.body.style.setProperty('--light-x', event.clientX + 'px');
   document.body.style.setProperty('--light-y', event.clientY + 'px');
-});
-
-document.querySelector('.address').addEventListener('submit', event => {
-  event.preventDefault();
-  if (address.value.trim()) act('address', address.value);
-  address.blur();
-});
-
-address.addEventListener('focus', () => address.select());
-address.addEventListener('keydown', event => {
-  if (event.key === 'Escape') {
-    address.value = model.tabs.find(tab => tab.id === model.active)?.url || '';
-    address.blur();
-  }
 });
 
 function createRow(id) {
@@ -159,13 +145,7 @@ subscribe(data => {
     document.body.style.setProperty('--ambient', data.image ? 'url("' + data.image + '")' : 'none');
     return;
   }
-  if (data.type === 'address-focus') {
-    address.focus({ preventScroll: true });
-    address.select();
-    return;
-  }
   if (data.type !== 'state') return;
-  const previous = model.active;
   model = data;
   document.body.classList.toggle('home', !model.active && model.preferences.transparent);
   document.body.classList.toggle('adaptive', model.preferences.adaptive && Boolean(model.active));
@@ -183,9 +163,6 @@ subscribe(data => {
   document.querySelector('#empty').hidden = Boolean(model.active);
   document.querySelector('#error').hidden = !model.error;
   document.querySelector('#error-description').textContent = model.error || '';
-  const tab = model.tabs.find(tab => tab.id === model.active);
-  if (previous !== model.active || document.activeElement !== address) address.value = tab?.url || '';
-  addressIcon.dataset.icon = tab?.url.startsWith('https:') ? 'lock' : 'search';
   applyIcons();
   updateTabs(model.tabs, model.active);
 });

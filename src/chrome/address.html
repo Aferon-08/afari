@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Afari</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="icons.js"></script>
+  <script defer src="address.js"></script>
+</head>
+<body class="floating-address">
+    <form class="address glass" role="search">
+      <span class="address-icon" data-icon="search"></span>
+      <input id="address" type="text" aria-label="Адрес или поиск" placeholder="Поиск или адрес" spellcheck="false" autocomplete="off">
+      <button type="button" class="icon" title="Скрыть адресную строку" data-icon="up"></button>
+    </form>
+</body>
+</html>
