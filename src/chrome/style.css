@@ -340,8 +340,24 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
 }
-.shell.home, .home .surface { background: transparent; box-shadow: none; }
-.home .ambient, .home .specular, .home #empty { display: none; }
+.shell.home {
+  background: linear-gradient(135deg, #abccff19, transparent 48%, #82e4d321),
+              rgb(12 19 34 / calc(var(--tint, 53%) * .52));
+}
+.home .ambient, .home #empty { display: none; }
+.home .surface {
+  background: linear-gradient(145deg, #ffffff15, transparent 36%, #13182b0f 74%, #ffffff0b);
+  border: 1px solid #ffffff30;
+  border-radius: 20px;
+  box-shadow: inset 0 1px 1px #ffffff42, inset 0 -2px 6px #c5eaff17, 0 6px 24px #07122a20;
+}
+.home .specular {
+  background: radial-gradient(520px 360px at var(--light-x, 40%) var(--light-y, 0%), #effaff26, transparent);
+}
+.home.still .specular { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .home .specular { display: none; }
+}
 .clear-home .floating, .clear-home .glass-cutout { background: transparent; }
 .clear-home .glass-cutout::after { background: rgb(14 22 31 / 56%); }
 .home .navigation, .home .window-controls, .home .glass {

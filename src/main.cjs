@@ -53,7 +53,9 @@ class Browser {
 
     this.win = new BrowserWindow({
       width: 1320, height: 860, minWidth: 720, minHeight: 480,
-      frame: false, show: false, transparent: process.platform === 'win32',
+      frame: false, show: false,
+      // Let DWM composite the desktop behind the translucent renderer.
+      ...(process.platform === 'win32' ? { backgroundMaterial: 'acrylic' } : {}),
       backgroundColor: '#00000000',
       title: 'Afari',
       icon: path.join(__dirname, 'chrome', 'icon.png'),

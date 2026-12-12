@@ -60,6 +60,10 @@ module.exports = async function smoke(browser) {
   });
 
   await until('new window search focused', () => overlay('document.activeElement?.id === "query"'));
+  const homeGlass = () => chrome(`document.body.classList.contains('home') &&
+    getComputedStyle(document.querySelector('.surface')).backgroundImage.includes('gradient') &&
+    getComputedStyle(document.querySelector('.surface')).boxShadow !== 'none'`);
+  assert(await homeGlass());
   input(browser.popup, 'Escape');
   await until('escape reveals empty window', () => !browser.overlay && !browser.layer.getVisible());
   await chrome('document.querySelector(".empty button").click()');
@@ -71,6 +75,7 @@ module.exports = async function smoke(browser) {
   }
   await submit(base + '/warm');
   await until('address opened and titled', () => browser.active?.title === 'Warm glass' && !browser.active.loading);
+  assert.equal(await homeGlass(), false);
   const warm = browser.active;
   await until('favicon decoded in shell', () => chrome('Boolean(document.querySelector(".favicon img")?.naturalWidth)'));
   assert.equal(await warm.contents.executeJavaScript('typeof require + ":" + typeof window.afari'), 'undefined:undefined');
@@ -228,6 +233,7 @@ module.exports = async function smoke(browser) {
   await until('last tab automatically opens focused search', () => browser.overlay?.kind === 'search' &&
     overlay('document.activeElement?.id === "query"'));
   await dismiss();
+  assert(await homeGlass());
   const coolRestored = browser.createTab(base + '/cool');
   browser.createTab(base + '/warm', false);
   await until('final state ready to save', () => coolRestored.title === 'Cool glass');

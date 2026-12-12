@@ -1,7 +1,7 @@
 {
   "name": "afari",
   "productName": "Afari",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A personal browser with a glass interface",
   "main": "src/main.cjs",
   "private": true,
