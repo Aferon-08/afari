@@ -4,6 +4,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 function fixture(request, response) {
+  if (request.url === '/transfer') {
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': 1024000 });
+    let count = 0;
+    const timer = setInterval(() => {
+      response.write(Buffer.alloc(10240));
+      if (++count === 100) response.end();
+    }, 25);
+    response.on('close', () => clearInterval(timer));
+    return;
+  }
   if (request.url === '/icon.png' || request.url === '/favicon.ico') {
     response.setHeader('content-type', 'image/png');
     response.end(fs.readFileSync(path.join(__dirname, '../src/chrome/icon.png')));

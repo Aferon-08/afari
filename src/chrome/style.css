@@ -554,3 +554,7 @@ kbd {
 [data-kind=reader] .library-info button:last-child { margin-left: auto; }
 [data-kind=books] .library-list { margin-top: 12px; }
 .compact .rail-footer .icon { height: 23px; }
+.site-clean { max-width: 100%; margin: 3px 4px 3px 0; overflow-wrap: anywhere; }
+.download-info { flex: 1; padding-block: 9px; }
+.download-info progress { width: 100%; accent-color: var(--mint); height: 7px; }
+.transferring { background: #a8ead224; color: var(--mint); box-shadow: inset 0 -2px var(--mint); }

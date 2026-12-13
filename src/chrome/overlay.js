@@ -450,6 +450,21 @@ function drawSettings() {
         clear.disabled = true;
         act('clear-cache');
       };
+      page.append(node('p', 'caption', 'Удаление данных удалит cookie и хранилища сайтов. Возможен выход из аккаунтов и потеря локальных черновиков.'));
+      for (const scope of [model.origin, 'all'].filter(Boolean)) {
+        const remove = node('button', 'primary site-clean', scope === 'all' ? 'Удалить данные всех сайтов' : 'Удалить данные ' + scope);
+        remove.dataset.scope = scope;
+        remove.onclick = () => {
+          if (!remove.dataset.confirm) {
+            remove.dataset.confirm = 'yes';
+            remove.textContent = 'Подтвердить удаление · ' + (scope === 'all' ? 'все сайты' : scope);
+            return;
+          }
+          remove.disabled = true;
+          act('clear-sites', scope);
+        };
+        page.append(remove);
+      }
       page.append(node('p', 'caption', 'Очистка кэша сохраняет файлы cookie и входы на сайты.'), clear);
     }
   });
@@ -474,36 +489,55 @@ function sheetHeader(title) {
   return header;
 }
 
+function bytes(n) {
+  const scale = n >= 1048576 ? 1048576 : n >= 1024 ? 1024 : 1;
+  return (n / scale).toLocaleString('ru', { maximumFractionDigits: 1 }) +
+    (scale === 1 ? ' Б' : scale === 1024 ? ' КБ' : ' МБ');
+}
+
 function drawDownloads() {
-  if (!content.firstChild) content.append(sheetHeader('Загрузки'), node('div', 'sheet-list'));
+  if (!content.firstChild) {
+    const footer = node('div', 'library-info');
+    const clear = node('button', '', 'Очистить завершённые');
+    clear.onclick = () => act('download-clear');
+    footer.append(node('span'), clear);
+    content.append(sheetHeader('Загрузки'), node('div', 'sheet-list'), footer);
+  }
+  const live = model.downloads.filter(item => item.live).length;
+  content.querySelector('.library-info span').textContent = 'Активно · ' + live;
+  content.querySelector('.library-info button').disabled = live === model.downloads.length;
   const list = content.querySelector('.sheet-list');
   if (!model.downloads.length) {
     list.replaceChildren(node('p', 'no-downloads', 'Загрузок пока нет.'));
     return;
   }
-  const previousFocus = document.activeElement?.dataset.download;
+  const previous = document.activeElement?.dataset.download;
   const rows = model.downloads.map(entry => {
     const row = node('div', 'sheet-row');
     const info = node('div', 'download-info');
-    const states = {
-      completed: 'Готово',
-      cancelled: 'Отменено',
-      interrupted: 'Прервано',
-      progressing: entry.total > 0 ? Math.floor(entry.received / entry.total * 100) + '%' : 'Загружается'
-    };
-    info.append(node('span', '', entry.name), node('small', '', states[entry.state] || entry.state));
+    const states = { completed: 'Готово', cancelled: 'Отменено', interrupted: 'Прервано' };
+    const status = entry.paused ? 'Пауза' : states[entry.state] || bytes(entry.speed || 0) + '/с';
+    const size = bytes(entry.received) + (entry.live && entry.total > 0 ? ' из ' + bytes(entry.total) : '');
+    info.append(node('span', '', entry.name), node('small', '', status + ' · ' + size));
     row.append(info);
-    if (entry.state === 'completed' || entry.state === 'progressing') {
-      const completed = entry.state === 'completed';
-      const action = button(completed ? 'Показать в папке' : 'Отменить загрузку', completed ? 'folder' : 'close', '');
-      action.dataset.download = String(entry.id);
-      action.addEventListener('click', () => act(completed ? 'download-reveal' : 'download-cancel', entry.id));
-      row.append(action);
+    function control(action, label, glyph) {
+      const el = button(label, glyph);
+      el.dataset.download = action + entry.id;
+      el.onclick = () => act(action, entry.id);
+      row.append(el);
     }
+    if (entry.live) {
+      const bar = node('progress');
+      if (entry.total > 0) bar.value = entry.received / entry.total;
+      info.append(bar);
+      const resume = entry.paused || entry.state === 'interrupted';
+      control('download-pause', resume ? 'Продолжить' : 'Пауза', resume ? 'play' : 'pause');
+      control('download-cancel', 'Отменить загрузку', 'close');
+    } else if (entry.state === 'completed') control('download-reveal', 'Показать в папке', 'folder');
     return row;
   });
   list.replaceChildren(...rows);
-  if (previousFocus) list.querySelector('[data-download="' + previousFocus + '"]')?.focus({ preventScroll: true });
+  if (previous) list.querySelector('[data-download="' + previous + '"]')?.focus({ preventScroll: true });
 }
 
 panel.tabIndex = -1;
@@ -552,6 +586,14 @@ subscribe(data => {
     model.preferences = data.preferences;
     applyMaterial();
     syncSettings();
+    return;
+  }
+  if (data.type === 'sites-cleared' && data.revision === model?.revision) {
+    const control = [...content.querySelectorAll('.site-clean')].find(el => el.dataset.scope === data.payload);
+    if (control) {
+      control.textContent = data.ok ? 'Данные удалены' : 'Повторить удаление';
+      control.disabled = data.ok;
+    }
     return;
   }
   if (data.type === 'cache') {

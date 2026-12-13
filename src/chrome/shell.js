@@ -147,6 +147,12 @@ function updateTabs(tabs, selected) {
 }
 
 subscribe(data => {
+  if (data.type === 'transfers') {
+    const download = document.querySelector('[data-action=downloads]');
+    download.classList.toggle('transferring', !!data.count);
+    download.title = data.count ? 'Активных загрузок · ' + data.count : 'Загрузки · Ctrl+J';
+    return;
+  }
   if (data.type === 'panel') {
     document.body.classList.toggle('panel-open', data.visible);
     return;

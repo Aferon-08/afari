@@ -477,7 +477,9 @@ class Browser {
       } : undefined,
       frame: this.frame, image: this.validBackdrop(),
       preferences: options(this.preferences),
-      downloads: this.downloads.map(({ id, name, state, received, total }) => ({ id, name, state, received, total }))
+      origin: kind === 'settings' && this.active && !this.active.private ? new URL(this.active.url).origin : '',
+      downloads: kind === 'downloads' ? this.downloads.map(({ id, name, state, received, total, paused, speed, download }) =>
+        ({ id, name, state, received, total, paused, speed, live: !!download })) : []
     });
   }
 
@@ -618,6 +620,11 @@ class Browser {
     }
   }
 
+  downloadUpdate() {
+    this.send(this.chrome, { type: 'transfers', count: this.downloads.filter(item => item.download).length });
+    if (this.overlay?.kind === 'downloads') this.sendOverlay();
+  }
+
   trackDownload(download, incognito = false) {
     if (!this.preferences.askDownload && !smoke) {
       const filename = path.basename(download.getFilename());
@@ -632,19 +639,25 @@ class Browser {
     };
     const downloadSession = this.privateSession;
     this.downloads.unshift(record);
+    this.downloadUpdate();
     download.on('updated', (_event, state) => {
       record.state = state;
       record.received = download.getReceivedBytes();
-      if (this.overlay?.kind === 'downloads') this.sendOverlay();
+      record.total = download.getTotalBytes();
+      record.speed = download.getCurrentBytesPerSecond();
+      record.paused = download.isPaused();
+      this.downloadUpdate();
     });
     download.once('done', (_event, state) => {
       record.state = state;
+      record.received = download.getReceivedBytes();
+      record.paused = false;
       record.path = state === 'completed' ? download.getSavePath() : '';
       record.download = null;
       if (incognito && !this.tabs.some(tab => tab.contents.session === downloadSession)) {
         this.downloads = this.downloads.filter(item => item !== record);
       }
-      if (this.overlay?.kind === 'downloads') this.sendOverlay();
+      this.downloadUpdate();
     });
   }
 
@@ -961,6 +974,18 @@ class Browser {
         this.send(this.popup, { type: 'preferences', preferences: next });
         break;
       }
+      case 'clear-sites': {
+        if (this.overlay?.kind !== 'settings') return;
+        const origin = active && !active.private && new URL(active.url).origin;
+        if (payload !== 'all' && (!origin || payload !== origin)) return;
+        const revision = this.overlay.revision;
+        const result = ok => this.send(this.popup, { type: 'sites-cleared', revision, ok, payload });
+        this.webSession.clearData({
+          dataTypes: ['cookies', 'localStorage', 'indexedDB', 'serviceWorkers', 'fileSystems', 'cache'],
+          ...(payload === 'all' ? {} : { origins: [origin] })
+        }).then(() => result(true), () => result(false));
+        break;
+      }
       case 'clear-cache':
         if (this.overlay?.kind === 'settings') {
           this.webSession.clearCache().then(
@@ -969,6 +994,19 @@ class Browser {
           );
         }
         break;
+      case 'download-clear':
+        this.downloads = this.downloads.filter(item => item.download);
+        this.downloadUpdate();
+        break;
+      case 'download-pause': {
+        const entry = this.downloads.find(item => item.id === payload);
+        if (!entry?.download) return;
+        if (entry.download.isPaused() || entry.state === 'interrupted') entry.download.resume();
+        else entry.download.pause();
+        entry.paused = entry.download.isPaused();
+        this.downloadUpdate();
+        break;
+      }
       case 'download-reveal': {
         const record = this.downloads.find(entry => entry.id === payload);
         if (record?.path) shell.showItemInFolder(record.path);
