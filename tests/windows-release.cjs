@@ -42,6 +42,20 @@ function install(version) {
   console.log('Installed', version);
 }
 
+async function uninstall() {
+  execFileSync(path.join(folder, 'Uninstall Afari.exe'), ['/S'], { timeout: 30000 });
+  for (let i = 0; i < 40 && fs.existsSync(folder); i++) await delay(250);
+  assert(!fs.existsSync(folder));
+  assert(fs.existsSync(state));
+}
+
+async function closeWindow(child) {
+  execFileSync('powershell.exe', ['-NoProfile', '-Command',
+    ' $p = Get-Process -Id ' + child.pid + '; if (!$p.Responding -or !$p.CloseMainWindow()) { exit 1 }']);
+  for (let i = 0; i < 40 && child.exitCode === null; i++) await delay(250);
+  assert.equal(child.exitCode, 0, 'Browser did not close normally');
+}
+
 async function launch() {
   seen.clear();
   const child = spawn(exe, ['--user-data-dir=' + profile], { stdio: 'inherit' });
@@ -51,10 +65,7 @@ async function launch() {
   }
   assert.deepEqual(seen, new Set(['/one', '/two']));
   await delay(1200);
-  execFileSync('powershell.exe', ['-NoProfile', '-Command',
-    ' $p = Get-Process -Id ' + child.pid + '; if (!$p.Responding -or !$p.CloseMainWindow()) { exit 1 }']);
-  for (let i = 0; i < 40 && child.exitCode === null; i++) await delay(250);
-  assert.equal(child.exitCode, 0, 'Browser did not close normally');
+  await closeWindow(child);
   const data = JSON.parse(fs.readFileSync(state, 'utf8'));
   assert.equal(data.tabs.length, 2);
   assert.equal(data.library.bookmarks[0].title, 'Saved');
@@ -79,10 +90,18 @@ async function run() {
   const restored = await launch();
   assert.deepEqual(restored.pair, [0, 1]);
   assert.equal(restored.ratio, 55);
-  execFileSync(path.join(folder, 'Uninstall Afari.exe'), ['/S'], { timeout: 30000 });
-  for (let i = 0; i < 40 && fs.existsSync(exe); i++) await delay(250);
-  assert(!fs.existsSync(exe));
-  assert(fs.existsSync(state));
+  await uninstall();
+  install('1.0.0');
+  const fresh = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP, 'afari-clean-'));
+  const child = spawn(exe, ['--user-data-dir=' + fresh], { stdio: 'inherit' });
+  await delay(5000);
+  assert.equal(child.exitCode, null, 'First launch failed');
+  await closeWindow(child);
+  const first = JSON.parse(fs.readFileSync(path.join(fresh, 'afari-state.json'), 'utf8'));
+  assert.deepEqual(first.tabs, []);
+  assert.equal(first.autoSearch, true);
+  await uninstall();
+  console.log('Clean install of 1.0.0 with a fresh profile passed');
   console.log('Upgrade, split restore and uninstall passed');
 }
 
