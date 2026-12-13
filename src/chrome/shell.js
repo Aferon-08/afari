@@ -115,6 +115,8 @@ function updateTabs(tabs, selected) {
     try { host = new URL(tab.url).hostname; } catch {}
     const title = tab.title || host || 'Страница';
     label.textContent = title;
+    row.classList.toggle('pinned', !!tab.pinned);
+    if (tab.pinned) label.prepend(icon('pin'));
     if (tab.muted) label.prepend(icon('mute'));
     row.classList.toggle('muted', tab.muted);
     row.title = title;

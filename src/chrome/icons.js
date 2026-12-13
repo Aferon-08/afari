@@ -1,6 +1,8 @@
 'use strict';
 
 const paths = {
+  pin: 'M8 3h8l-1 7 4 4H5l4-4zM12 14v7',
+  sets: 'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
   print: 'M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM17 11h1',
   bookmark: 'M6 4Q6 3 7 3H17Q18 3 18 4V21L12 17L6 21Z',
   history: 'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2',

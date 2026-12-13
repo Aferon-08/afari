@@ -26,7 +26,7 @@ function position() {
     top = model.y + 2;
     if (left + width > innerWidth - gutter) left = model.x - width;
     if (top + height > innerHeight - gutter) top = model.y - height;
-  } else if (['settings', 'library'].includes(model.kind)) {
+  } else if (['settings', 'library', 'sets'].includes(model.kind)) {
     top = (innerHeight - height) / 2;
   } else if (model.kind !== 'search') {
     left = model.x ?? 19;
@@ -86,6 +86,50 @@ function pageRow(item, list, removable) {
     row.append(remove);
   } else open.append(node('small', '', sectionsByList[list][0]));
   return row;
+}
+
+function drawSets() {
+  const form = node('form', 'set-form');
+  const input = node('input', 'library-query');
+  input.placeholder = 'Название набора';
+  input.maxLength = 64;
+  input.required = true;
+  const save = node('button', 'primary', 'Сохранить');
+  form.append(input, save);
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (input.value.trim()) act('set-save', input.value);
+    input.value = '';
+  };
+  const list = node('div', 'library-list');
+  content.append(sheetHeader('Наборы вкладок'), form, list);
+  refreshLibrary = () => {
+    save.disabled = !model.canSave || model.sets.length >= 50;
+    list.replaceChildren();
+    if (!model.sets.length) list.append(node('p', 'caption', 'Сохраните открытые страницы и вернитесь к ним одним кликом.'));
+    model.sets.forEach((set, index) => {
+      const row = node('div', 'page-row');
+      const open = node('button', 'page-link');
+      open.disabled = set.pages.length > model.available;
+      const details = node('span');
+      details.append(node('strong', '', set.name), node('small', '', open.disabled ?
+        'Недостаточно места · максимум 60 вкладок' : set.pages.length + ' стр. · ' + set.pages.map(p => new URL(p.url).host).join(' · ')));
+      open.append(icon('sets'), details);
+      open.onclick = () => act('set-open', index);
+      const remove = button('Удалить набор', 'close');
+      remove.onclick = () => {
+        if (remove.dataset.confirm) act('set-remove', index);
+        else {
+          remove.dataset.confirm = 'yes';
+          remove.textContent = 'Да?';
+        }
+      };
+      row.append(open, remove);
+      list.append(row);
+    });
+  };
+  refreshLibrary();
+  input.focus();
 }
 
 function drawLibrary() {
@@ -476,10 +520,11 @@ subscribe(data => {
   scheduleFrame(data.image);
   panel.dataset.kind = model.kind;
   if (changed) {
-    panel.className = 'glass floating ' + (['settings', 'downloads', 'library'].includes(model.kind) ? 'sheet' : model.kind);
+    panel.className = 'glass floating ' + (['settings', 'downloads', 'library', 'sets'].includes(model.kind) ? 'sheet' : model.kind);
     panel.hidden = false;
     content.replaceChildren();
     document.body.classList.toggle('shade', model.kind !== 'menu' && Boolean(data.image));
+    if (model.kind === 'sets') drawSets();
     if (model.kind === 'library') drawLibrary();
     if (model.kind === 'search') drawSearch();
     if (model.kind === 'menu') drawMenu();

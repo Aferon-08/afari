@@ -532,3 +532,7 @@ kbd {
   body:not(.still) .tile span { transition: transform 170ms var(--curve); }
   body:not(.still) .tile:hover span { transform: translateY(-2px); }
 }
+.set-form { display: flex; align-items: center; gap: 10px; }
+.set-form input { min-width: 0; margin: 8px 0; }
+.pinned .favicon { box-shadow: 0 0 0 2px #a8ead266; border-radius: 6px; }
+.compact .rail-footer .icon { height: 24px; }

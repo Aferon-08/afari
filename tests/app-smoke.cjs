@@ -46,6 +46,7 @@ module.exports = async function smoke(browser) {
     assert.equal(browser.preferences.compact, true);
     assert.equal(browser.preferences.engine, 'bing');
     assert.equal(browser.preferences.blur, 11);
+    assert.equal(browser.sets[0].name, 'Work');
     assert(browser.library.saved(base + '/cool'));
     assert.equal(browser.library.recent.length, 0);
     assert(browser.library.history.some(item => item.url === base + '/history-test'));
@@ -284,6 +285,19 @@ module.exports = async function smoke(browser) {
     }
   }
 
+  browser.act('tab-menu', { id: warm.id });
+  browser.act('command', 'pin');
+  assert.equal(browser.tabs[0], warm);
+  browser.act('sets');
+  await until('set form', () => overlay('!!document.querySelector(".set-form")'));
+  await overlay('document.querySelector(".set-form input").value="Work"; document.querySelector(".set-form").requestSubmit()');
+  await until('set saved', () => browser.sets.length === 1);
+  browser.act('set-open', 0);
+  assert.equal(browser.tabs.length, 4);
+  assert(browser.active.pinned);
+  for (const tab of [...browser.tabs]) if (![warm, cool].includes(tab)) browser.closeTab(tab);
+  browser.selectTab(cool);
+  console.log('PASS pin, save and reopen sets');
   const extra = browser.createTab(base + '/history-test');
   await until('record navigation', () => browser.library.history[0]?.url === extra.url);
   browser.act('history');

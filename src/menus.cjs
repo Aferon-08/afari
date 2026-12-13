@@ -47,8 +47,9 @@ function pageMenu(params, navigation) {
   return groups;
 }
 
-function tabMenu(canCloseOthers, muted) {
+function tabMenu(canCloseOthers, muted, pinned) {
   return [[
+    item('pin', pinned ? 'Открепить вкладку' : 'Закрепить вкладку', 'pin'),
     item('mute', muted ? 'Включить звук' : 'Выключить звук', 'mute', 'Ctrl+M'),
     item('duplicate', 'Дублировать вкладку', 'copy'),
     item('copy-tab-url', 'Копировать адрес вкладки', 'link')

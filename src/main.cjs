@@ -9,6 +9,7 @@ const { readFavicon } = require('./favicon.cjs');
 
 const { Library } = require('./library.cjs');
 
+const { tabSet, restoreSets } = require('./sets.cjs');
 const smoke = !app.isPackaged && process.argv.includes('--afari-smoke');
 if (smoke && process.env.AFARI_TEST_PROFILE) app.setPath('userData', process.env.AFARI_TEST_PROFILE);
 app.enableSandbox();
@@ -45,6 +46,7 @@ class Browser {
       if (error.code !== 'ENOENT') console.error('Unable to read Afari state:', error.message);
     }
     this.preferences = restoreProfile(saved);
+    this.sets = restoreSets(saved?.sets);
     this.library = new Library(saved?.library);
     this.railWidth = this.preferences.compact ? 66 : 248;
     this.webSession = session.fromPartition('persist:afari-sites');
@@ -123,7 +125,10 @@ class Browser {
 
     if (this.preferences.restore) {
       const urls = this.preferences.tabs;
-      urls.forEach(url => this.createTab(url, false));
+      urls.forEach((url, i) => {
+        const tab = this.createTab(url, false);
+        tab.pinned = saved?.tabs?.[i]?.pinned === true;
+      });
       if (urls.length) this.selectTab(this.tabs[this.preferences.activeIndex] || this.tabs[0]);
     }
     this.layout();
@@ -143,7 +148,7 @@ class Browser {
       preferences: options(this.preferences), error: Boolean(active?.error) });
     this.send(this.chrome, {
       type: 'state', preferences: options(this.preferences),
-      tabs: this.tabs.map(({ id, url, title, icon, loading, contents }) => ({ id, url, title, icon, loading, muted: contents.isAudioMuted() })),
+      tabs: this.tabs.map(({ id, url, title, icon, loading, pinned, contents }) => ({ id, url, title, icon, loading, pinned, muted: contents.isAudioMuted() })),
       active: active?.id,
       favorites: active ? [] : this.library.bookmarks.slice(0, 6),
       back: nav?.canGoBack(),
@@ -355,8 +360,14 @@ class Browser {
     this.scheduleSave();
   }
 
+  sortPinned() {
+    this.tabs.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+    this.update();
+    this.scheduleSave();
+  }
+
   reorder(tab, target, after) {
-    if (!tab || !target || tab === target) return;
+    if (!tab || !target || !!tab.pinned !== !!target.pinned || tab === target) return;
     this.tabs.splice(this.tabs.indexOf(tab), 1);
     this.tabs.splice(this.tabs.indexOf(target) + Number(after), 0, tab);
     this.update();
@@ -432,6 +443,9 @@ class Browser {
     this.send(this.popup, {
       type: 'overlay', home: !this.active, kind, revision, x, y, groups,
       section: this.overlay.section,
+      sets: kind === 'sets' ? this.sets : undefined,
+      available: 60 - this.tabs.length,
+      canSave: this.tabs.some(tab => !tab.private),
       library: ['search', 'library'].includes(kind) ? {
         bookmarks: this.library.bookmarks, history: this.library.history, recent: this.library.recent,
         tabs: this.tabs.map(({ id, title, url }) => ({ id, title, url }))
@@ -563,10 +577,11 @@ class Browser {
     const { restore } = this.preferences;
     const contents = {
       ...options(this.preferences),
+      sets: this.sets,
       library: this.library,
       active: restore ? this.active?.url : null,
       activeIndex: restore ? this.tabs.indexOf(this.active) : -1,
-      tabs: restore ? this.tabs.map(({ url }) => ({ url })) : []
+      tabs: restore ? this.tabs.map(({ url, pinned }) => ({ url, pinned })) : []
     };
     try {
       fs.writeFileSync(this.profileFile + '.tmp', JSON.stringify(contents, null, 2), { mode: 0o600 });
@@ -622,7 +637,7 @@ class Browser {
     else if (input.control && !input.alt) {
       action = {
         t: input.shift ? 'reopen' : 'new', d: 'bookmark', h: 'history', f: 'find',
-        b: 'bookmarks', p: 'print', m: 'mute', w: 'close-active', l: 'address-focus', r: 'reload', j: 'downloads',
+        k: 'sets', b: 'bookmarks', p: 'print', m: 'mute', w: 'close-active', l: 'address-focus', r: 'reload', j: 'downloads',
         '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'zoom-reset',
         tab: input.shift ? 'previous-tab' : 'next-tab'
       }[key];
@@ -647,6 +662,38 @@ class Browser {
         const bottom = Math.min(height, payload.y + payload.height - y + 48);
         this.stream.region = right > left && bottom > top
           ? { x: left, y: top, width: right - left, height: bottom - top } : null;
+        break;
+      }
+      case 'sets':
+        this.openOverlay('sets');
+        break;
+      case 'set-save':
+      case 'set-remove':
+      case 'set-open': {
+        if (this.overlay?.kind !== 'sets') return;
+        if (name === 'set-save') {
+          const set = tabSet(payload, this.tabs);
+          if (!set || this.sets.length >= 50) return;
+          this.sets.unshift(set);
+        } else {
+          const set = this.sets[payload];
+          if (!Number.isInteger(payload) || !set) return;
+          if (name === 'set-open') {
+            if (this.tabs.length + set.pages.length > 60) return;
+            const added = set.pages.map(page => {
+              const tab = this.createTab(page.url, false);
+              tab.pinned = page.pinned;
+              return tab;
+            });
+            this.sortPinned();
+            this.closeOverlay();
+            this.selectTab(added[0]);
+            return;
+          }
+          this.sets.splice(payload, 1);
+        }
+        this.scheduleSave();
+        this.sendOverlay();
         break;
       }
       case 'print':
@@ -791,7 +838,7 @@ class Browser {
         if (!tab) return;
         this.openOverlay('menu', {
           tabId: tab.id, x: Number(payload.x) || 0, y: Number(payload.y) || 0,
-          groups: tabMenu(this.tabs.length > 1, tab.contents.isAudioMuted())
+          groups: tabMenu(this.tabs.length > 1, tab.contents.isAudioMuted(), tab.pinned)
         });
         break;
       }
@@ -907,13 +954,17 @@ class Browser {
         contents.setAudioMuted(!contents.isAudioMuted());
         this.update();
       },
+      'pin': () => {
+        tab.pinned = !tab.pinned;
+        this.sortPinned();
+      },
       'duplicate': () => this.createTab(tab.url),
       'copy-tab-url': () => clipboard.writeText(tab.url),
       'move-left': () => this.reorder(tab, this.tabs[this.tabs.indexOf(tab) - 1], false),
       'move-right': () => this.reorder(tab, this.tabs[this.tabs.indexOf(tab) + 1], true),
       'close-others': () => {
         this.selectTab(tab);
-        for (const other of [...this.tabs]) if (other !== tab) this.closeTab(other, false);
+        for (const other of [...this.tabs]) if (other !== tab && !other.pinned) this.closeTab(other, false);
       },
       'close-tab': () => this.closeTab(tab)
     };
