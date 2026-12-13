@@ -6,7 +6,8 @@ function entry(page) {
   const url = webUrl(page?.url);
   if (!url || url.length > 8192) return null;
   const title = typeof page.title === 'string' ? page.title.trim().slice(0, 512) : '';
-  return { url, title: title || new URL(url).hostname,
+  const folder = typeof page.folder === 'string' ? page.folder.trim().slice(0, 60) : '';
+  return { url, folder, title: title || new URL(url).hostname,
     time: Number.isSafeInteger(page.time) && page.time > 0 && page.time <= Date.now() ? page.time : Date.now() };
 }
 
@@ -40,6 +41,18 @@ class Library {
 
   remove(list, url) {
     this[list] = this[list].filter(item => item.url !== url);
+  }
+
+  merge(items) {
+    if (!Array.isArray(items)) throw new TypeError('Expected bookmark list');
+    const before = this.bookmarks.length;
+    this.bookmarks = restoreList([...this.bookmarks, ...items]);
+    return this.bookmarks.length - before;
+  }
+
+  edit({ url, folder, title }) {
+    const current = this.bookmarks.find(item => item.url === url);
+    if (current) Object.assign(current, entry({ ...current, folder, title }));
   }
 
   saved(url) {

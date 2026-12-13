@@ -11,6 +11,7 @@ const { Library } = require('./library.cjs');
 
 const { tabSet, restoreSets } = require('./sets.cjs');
 const { article, restoreArticles } = require('./reader.cjs');
+const { transferBookmarks, organize } = require('./organizer.cjs');
 const smoke = !app.isPackaged && process.argv.includes('--afari-smoke');
 if (smoke && process.env.AFARI_TEST_PROFILE) app.setPath('userData', process.env.AFARI_TEST_PROFILE);
 app.enableSandbox();
@@ -50,7 +51,7 @@ class Browser {
     this.articles = restoreArticles(saved?.articles);
     this.sets = restoreSets(saved?.sets);
     this.library = new Library(saved?.library);
-    this.railWidth = this.preferences.compact ? 66 : 248;
+    this.railWidth = this.preferences.compact ? 66 : this.preferences.rail;
     this.webSession = session.fromPartition('persist:afari-sites');
     this.configureSession(this.webSession);
 
@@ -148,7 +149,7 @@ class Browser {
       type: 'state', preferences: options(this.preferences),
       tabs: this.tabs.map(({ id, url, title, icon, loading, pinned, private: incognito, contents }) => ({ private: incognito, id, url, title, icon, loading, pinned, muted: contents.isAudioMuted() })),
       active: active?.id,
-      favorites: active ? [] : this.library.bookmarks.slice(0, 6),
+      favorites: active || !this.preferences.showTiles ? [] : this.library.bookmarks.slice(0, 6),
       back: nav?.canGoBack(),
       forward: nav?.canGoForward(),
       error: active?.error,
@@ -337,6 +338,7 @@ class Browser {
     this.active = tab;
     if (this.overlay) this.startFrames();
     this.lastAmbient = '';
+    this.lastAmbientTime = undefined;
     this.lastBackdrop = null;
     this.send(this.chrome, { type: 'ambient', image: '' });
     this.win.contentView.addChildView(tab.view);
@@ -466,6 +468,11 @@ class Browser {
       draft: this.overlay.draft,
       article: this.overlay.article,
       articles: ['reader', 'books'].includes(kind) ? this.articles.map(({ url, title }) => ({ url, title })) : undefined,
+      current: this.active?.id,
+      overview: kind === 'overview' ? this.tabs.filter(t => t.private === this.active?.private)
+        .map(({ id, title, url, pinned, icon, contents }) => ({
+          id, title, url, pinned, icon, muted: contents.isAudioMuted(), audible: contents.isCurrentlyAudible()
+        })) : undefined,
       section: this.overlay.section,
       sets: kind === 'sets' ? this.sets : undefined,
       available: 60 - this.tabs.length,
@@ -506,7 +513,10 @@ class Browser {
         }
       }
       if (this.stream === stream) {
-        this.frameTimer = setTimeout(capture, Math.max(0, 1000 / 60 - (performance.now() - start)));
+        const moving = performance.now() < stream.motionUntil;
+        const fps = this.preferences.eco ? (moving ? 30 : 5) : (moving ? 60 : 15);
+        const interval = !region || this.win.isMinimized() ? 120 : 1000 / fps;
+        this.frameTimer = setTimeout(capture, Math.max(1, interval - (performance.now() - start)));
       }
     };
     capture();
@@ -517,6 +527,9 @@ class Browser {
     const size = shot.getSize();
     const texture = shot.resize({ width: Math.min(region ? 240 : 480, size.width), quality: 'good' });
     const image = { ...texture.getSize(), pixels: texture.toBitmap(), region };
+    const previous = this.lastBackdrop?.image;
+    if (region && previous?.region === region && previous.pixels.equals(image.pixels)) return;
+    if (this.stream) this.stream.motionUntil = performance.now() + 400;
     this.lastBackdrop = { tab, image };
     if (this.overlay.visible) this.send(this.popup, { type: 'frame', image });
   }
@@ -538,7 +551,7 @@ class Browser {
     const start = performance.now();
     const tab = this.active;
     const frame = this.frame;
-    let interval = 100;
+    let interval = this.preferences.eco ? 200 : 80;
     if (tab && !tab.error && !this.win.isMinimized() && this.win.isVisible()) {
       const bar = this.bar.getBounds();
       const left = bar.x - frame.x;
@@ -562,7 +575,7 @@ class Browser {
               image: { ...texture.getSize(), pixels, region: { ...crop, x: -margin, y: -top } }
             });
           }
-          if (performance.now() < this.addressMotionUntil) interval = 1000 / 60;
+          if (performance.now() < this.addressMotionUntil) interval = 1000 / (this.preferences.eco ? 30 : 60);
         }
       } catch {
         // A tab can be closed while Chromium is reading the strip.
@@ -578,6 +591,8 @@ class Browser {
   async captureAmbient() {
     const tab = this.active;
     if (this.closed || this.win.isDestroyed() || !this.preferences.adaptive || this.win.isMinimized() || this.ambientBusy || !tab || tab.error || tab.contents.isDestroyed()) return;
+    if (this.preferences.eco && performance.now() - this.lastAmbientTime < 1500) return;
+    this.lastAmbientTime = performance.now();
     this.ambientBusy = true;
     try {
       const shot = await tab.contents.capturePage();
@@ -667,7 +682,7 @@ class Browser {
     this.scheduleSave();
     clearTimeout(this.railTimer);
     this.railTimer = setTimeout(() => {
-      this.railWidth = this.preferences.compact ? 66 : 248;
+      this.railWidth = this.preferences.compact ? 66 : this.preferences.rail;
       this.layout();
     }, this.preferences.motion ? 200 : 0);
   }
@@ -681,7 +696,7 @@ class Browser {
     else if (input.control && !input.alt) {
       action = {
         t: input.shift ? 'reopen' : 'new', d: 'bookmark', h: 'history', f: 'find',
-        n: input.shift ? 'private' : undefined, k: 'sets', b: 'bookmarks', p: 'print', m: 'mute', w: 'close-active', l: 'address-focus', r: 'reload', j: 'downloads',
+        n: input.shift ? 'private' : undefined, k: 'sets', b: 'bookmarks', a: input.shift ? 'overview' : undefined, p: input.shift ? 'palette' : 'print', m: 'mute', w: 'close-active', l: 'address-focus', r: 'reload', j: 'downloads',
         '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'zoom-reset',
         tab: input.shift ? 'previous-tab' : 'next-tab'
       }[key];
@@ -709,6 +724,23 @@ class Browser {
           ? { x: left, y: top, width: right - left, height: bottom - top } : null;
         break;
       }
+      case 'palette':
+      case 'overview':
+        this.openOverlay(name, { private: !!active?.private });
+        break;
+      case 'organize':
+        organize(this, payload?.action, payload);
+        break;
+      case 'bookmark-transfer':
+        transferBookmarks(this, payload === 'import');
+        break;
+      case 'bookmark-edit':
+        if (this.overlay?.kind !== 'library' || !payload) return;
+        this.library.edit(payload);
+        this.update();
+        this.scheduleSave();
+        this.sendOverlay();
+        break;
       case 'reader': {
         if (!active || active.error) return;
         const revision = this.overlayRevision;
@@ -962,9 +994,9 @@ class Browser {
         if (previous.zoom !== next.zoom) {
           for (const tab of this.tabs) tab.contents.setZoomFactor(next.zoom / 100);
         }
-        if (previous.compact !== next.compact) {
+        if (previous.compact !== next.compact || previous.rail !== next.rail) {
           clearTimeout(this.railTimer);
-          this.railWidth = next.compact ? 66 : 248;
+          this.railWidth = next.compact ? 66 : next.rail;
           this.layout();
         }
         this.webSession.setSpellCheckerEnabled(next.spellcheck);

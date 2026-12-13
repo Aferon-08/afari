@@ -30,3 +30,14 @@ test('history and closed addresses stay bounded, most recent first', () => {
   assert.equal(lib.recent.length, 20);
   assert.equal(lib.recent.at(-1).url, 'https://example.org/490');
 });
+
+test('bookmark exchange preserves local edits and discards invalid entries', () => {
+  const library = new Library();
+  const url = 'https://example.org/';
+  assert.equal(library.merge([{ url }, { url: 'javascript:1' }, { url }]), 1);
+  library.edit({ url, folder: '  Работа ', title: 'Портал' });
+  assert.equal(library.merge([{ url, title: 'Another' }]), 0);
+  const restored = new Library(JSON.parse(JSON.stringify(library)));
+  assert.equal(restored.bookmarks[0].folder, 'Работа');
+  assert.equal(restored.bookmarks[0].title, 'Портал');
+});

@@ -162,7 +162,11 @@ subscribe(data => {
     return;
   }
   if (data.type !== 'state') return;
+  const previous = model.active;
   model = data;
+  document.body.dataset.accent = model.preferences.accent;
+  document.body.style.setProperty('--wide-rail', (model.preferences.rail - 12) + 'px');
+  document.body.classList.toggle('dense', model.preferences.dense);
   document.body.classList.toggle('home', !model.active && model.preferences.transparent);
   document.body.classList.toggle('adaptive', model.preferences.adaptive && Boolean(model.active));
   document.body.classList.toggle('still', !model.preferences.motion);
@@ -183,4 +187,5 @@ subscribe(data => {
   document.querySelector('#error-description').textContent = model.error || '';
   applyIcons();
   updateTabs(model.tabs, model.active);
+  if (previous !== model.active) rows.get(model.active)?.row.scrollIntoView({ block: 'nearest' });
 });

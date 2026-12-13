@@ -42,3 +42,10 @@ test('context menu keeps editing commands and combines linked images with link c
   assert(commands({ mediaType: 'image', srcURL: 'https://example.org/img', linkURL: 'https://example.org/page' })
     .some(item => item.id === 'open-link'));
 });
+
+test('quick search, configurable appearance and bounds', () => {
+  assert.equal(new URL(resolveInput('!yt музыка')).hostname, 'www.youtube.com');
+  assert.equal(new URL(resolveInput('!ya запрос')).searchParams.get('text'), 'запрос');
+  assert.equal(restoreProfile({ accent: 'unknown', rail: 999 }).rail, 320);
+  assert.equal(restoreProfile({ accent: 'unknown' }).accent, 'mint');
+});

@@ -45,6 +45,8 @@ module.exports = async function smoke(browser) {
     assert.deepEqual(browser.tabs.map(({ url }) => new URL(url).pathname), ['/cool', '/warm']);
     assert.equal(browser.preferences.compact, true);
     assert.equal(browser.preferences.engine, 'bing');
+    assert.equal(browser.preferences.accent, 'iris');
+    assert.equal(browser.library.bookmarks[0].folder, 'Work');
     assert.equal(browser.preferences.blur, 11);
     assert(browser.articles[0].text.includes('Selected text'));
     assert.equal(browser.sets[0].name, 'Work');
@@ -350,6 +352,30 @@ module.exports = async function smoke(browser) {
   await until('site cleared', async () => await cool.contents.executeJavaScript('localStorage.getItem("clean")') === null);
   await dismiss();
   console.log('PASS pause, resume, cancel, clear list and site storage');
+  input(cool.contents, 'P', ['control', 'shift']);
+  await until('palette', () => overlay('!!document.querySelector("[data-kind=palette] input")'));
+  await browser.popup.insertText('обзор');
+  input(browser.popup, 'Enter');
+  await until('tab grid', () => overlay('document.querySelectorAll(".tab-card").length === 2'));
+  if (process.env.AFARI_TEST_ARTIFACTS) {
+    await delay(320);
+    fs.writeFileSync(path.join(process.env.AFARI_TEST_ARTIFACTS, 'overview.png'), (await browser.popup.capturePage()).toPNG());
+  }
+  await overlay('document.querySelector(".tab-card input").click();document.querySelector("[data-batch=mute]").click()');
+  await until('batch mute', () => warm.contents.isAudioMuted());
+  warm.contents.setAudioMuted(false);
+  await dismiss();
+  browser.act('bookmarks');
+  await until('bookmark edit', () => overlay('!!document.querySelector("[title^=Изменить]")'));
+  await overlay('document.querySelector("[title^=Изменить]").click();document.querySelector(".edit-bookmark input:nth-child(2)").value="Work";document.querySelector(".edit-bookmark").requestSubmit()');
+  await until('folder', () => overlay('document.querySelector(".folders option:last-child").textContent === "Work"'));
+  await dismiss();
+  browser.act('settings');
+  await until('appearance settings', () => overlay('!!document.querySelector("[data-pref=accent]")'));
+  browser.act('preferences', { dense: true, rail: 280, accent: 'iris' });
+  await until('theme applied', () => chrome('document.body.dataset.accent === "iris" && document.querySelector(".tab-row").offsetHeight === 31'));
+  await dismiss();
+  console.log('PASS command search, tab overview, bookmark editor and appearance');
   const extra = browser.createTab(base + '/history-test');
   await until('record navigation', () => browser.library.history[0]?.url === extra.url);
   browser.act('history');

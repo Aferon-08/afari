@@ -3,6 +3,9 @@
 const engines = {
   duckduckgo: 'https://duckduckgo.com/?q=',
   google: 'https://www.google.com/search?q=',
+  yandex: 'https://ya.ru/search/?text=',
+  youtube: 'https://www.youtube.com/results?search_query=',
+  wiki: 'https://ru.wikipedia.org/wiki/Special:Search?search=',
   bing: 'https://www.bing.com/search?q='
 };
 
@@ -22,6 +25,11 @@ function searchUrl(query, engine) {
 function resolveInput(input, engine) {
   const value = input.trim();
   if (!value) return null;
+  const shortcut = value.match(/^!(g|d|ya|yt|w|b)\s+(.+)$/i);
+  if (shortcut) {
+    const aliases = { g: 'google', d: 'duckduckgo', ya: 'yandex', yt: 'youtube', w: 'wiki', b: 'bing' };
+    return searchUrl(shortcut[2], aliases[shortcut[1].toLowerCase()]);
+  }
   const explicit = webUrl(value);
   if (explicit) return explicit;
   const host = /^(?:localhost|\[[0-9a-f:]+\]|(?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+)(?::\d+)?(?:[/?#][^\s]*)?$/iu;
@@ -34,6 +42,7 @@ function resolveInput(input, engine) {
 }
 
 const defaults = {
+  eco: false, accent: 'mint', dense: false, rail: 248, showTiles: true,
   keepHistory: false, compact: false, restore: true, engine: 'duckduckgo',
   adaptive: true, transparent: true, motion: true, refraction: 16,
   blur: 7, tint: 53, zoom: 100, backgroundLinks: false,
@@ -45,8 +54,9 @@ function options(saved) {
   for (const [key, initial] of Object.entries(defaults)) {
     if (typeof initial === 'boolean' && typeof saved[key] === 'boolean') values[key] = saved[key];
   }
+  if (['mint', 'iris', 'sky', 'peach', 'rose'].includes(saved.accent)) values.accent = saved.accent;
   if (Object.hasOwn(engines, saved.engine)) values.engine = saved.engine;
-  for (const [key, min, max] of [['blur', 0, 24], ['tint', 30, 85], ['refraction', 0, 32], ['zoom', 50, 200]]) {
+  for (const [key, min, max] of [['rail', 248, 320], ['blur', 0, 24], ['tint', 30, 85], ['refraction', 0, 32], ['zoom', 50, 200]]) {
     if (Number.isInteger(saved[key])) values[key] = Math.max(min, Math.min(max, saved[key]));
   }
   return values;

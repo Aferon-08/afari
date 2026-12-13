@@ -465,7 +465,6 @@ kbd {
 #bookmark[aria-pressed=true] svg { color: var(--mint); fill: currentColor; }
 .tab-label svg { width: 14px; height: 14px; vertical-align: middle; margin-right: 5px; color: var(--mint); }
 .compact .muted .favicon { opacity: .48; }
-.compact .rail-footer .icon { height: 27px; }
 
 .floating[data-kind=library] { width: min(540px, calc(100vw - 32px)); }
 .library-tabs, .library-info, .page-row, .page-link { display: flex; align-items: center; }
@@ -535,7 +534,6 @@ kbd {
 .set-form { display: flex; align-items: center; gap: 10px; }
 .set-form input { min-width: 0; margin: 8px 0; }
 .pinned .favicon { box-shadow: 0 0 0 2px #a8ead266; border-radius: 6px; }
-.compact .rail-footer .icon { height: 24px; }
 .incognito .glass-cutout::after { background: linear-gradient(120deg,#583486be,#190f31de); }
 .incognito .address-icon, .private-tab .tab-label svg, .incognito .search-hint .icon { color: #e2c6ff; }
 .private-tab .favicon { box-shadow: 0 0 0 2px #dfb4ff; border-radius: 50%; }
@@ -558,3 +556,63 @@ kbd {
 .download-info { flex: 1; padding-block: 9px; }
 .download-info progress { width: 100%; accent-color: var(--mint); height: 7px; }
 .transferring { background: #a8ead224; color: var(--mint); box-shadow: inset 0 -2px var(--mint); }
+
+/* Accent is shared across the shell, lens and floating panels. */
+body[data-accent=iris] { --mint: #cfbaff; }
+body[data-accent=sky] { --mint: #99dcff; }
+body[data-accent=peach] { --mint: #ffce98; }
+body[data-accent=rose] { --mint: #ffb6ce; }
+body.shell:not(.compact) { --rail: var(--wide-rail,236px); }
+body .rail.glass, body .glass-cutout {
+  border-color: color-mix(in srgb,var(--mint) 30%,transparent);
+  box-shadow: inset 0 1px 1px #fff3, inset 0 0 80px color-mix(in srgb,var(--mint) 10%,transparent), 0 8px 26px #03101635;
+}
+.glass-cutout::before {
+  content: ""; position: absolute; inset: 0; z-index: 1;
+  background: linear-gradient(132deg,color-mix(in srgb,var(--mint) 15%,transparent),transparent 65%);
+}
+#active-indicator { background: linear-gradient(130deg,color-mix(in srgb,var(--mint) 26%,transparent),#fff1); }
+#active-indicator::before { top: calc(50% - 7px); background: var(--mint); }
+.dense .tab-row, .dense #active-indicator { height: 31px; }
+.rail-footer .icon { flex: 1; }
+.compact .rail-footer .icon { flex: none; }
+.compact .rail-tools .icon { height: 24px; }
+@media (max-height: 590px) {
+  .compact .rail-tools [data-action=address-focus], .compact .drag-handle,
+  .compact .rail-footer [data-action=history], .compact .rail-footer [data-action=sets] { display: none; }
+  .compact .rail-tools, .compact .toolbar, .compact .toolbar nav, .compact .window-controls { gap: 1px; }
+  .compact .toolbar .icon { height: 21px; }
+}
+.folders {
+  padding: 8px; border-radius: 10px; background: #112833c9;
+  border: 1px solid #fff3; font-size: 13px; max-width: 180px;
+}
+.folders option { background: #182b36; }
+[data-kind=library] .folders { margin-bottom: 5px; }
+[data-kind=library] .library-list { height: min(335px,calc(100vh - 295px)); }
+.edit-bookmark { display: flex; gap: 5px; align-items: center; width: 100%; }
+.edit-bookmark input { min-width: 0; }
+.floating[data-kind=palette] { width: min(570px,90vw); border-radius: 23px; }
+[data-kind=palette] .page-link { width: 100%; height: 41px; }
+[data-kind=palette] kbd { margin-left: auto; }
+[data-kind=palette] .library-info { white-space: pre; }
+.floating[data-kind=overview] { width: min(880px,94vw); border-radius: 24px; }
+[data-kind=overview] .set-form { margin-bottom: 10px; }
+[data-kind=overview] .primary { white-space: nowrap; }
+.tab-grid {
+  display: grid; grid-template-columns: repeat(auto-fill,minmax(182px,1fr)); gap: 10px; align-content: start;
+  height: min(460px,calc(100vh - 230px)); overflow: auto; scrollbar-width: thin; padding: 4px;
+}
+.tab-card {
+  position: relative; border-radius: 16px; border: 1px solid #ffffff24; overflow: hidden;
+  background: linear-gradient(135deg,#ffffff17,transparent),#0d1d2b88;
+  box-shadow: inset 0 1px #fff2,0 5px 10px #020f161a;
+}
+.tab-card.current { border-color: var(--mint); }
+.tab-card:has(:checked), .tab-card:hover { background-color: color-mix(in srgb,var(--mint) 22%,#142633); }
+.visit { width: 100%; padding: 14px; border: 0; background: none; text-align: left; }
+.visit img, .visit svg { width: 24px; height: 24px; margin-bottom: 14px; border-radius: 6px; }
+.visit strong, .visit small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
+.visit small { margin-top: 3px; font-size: 11px; opacity: .8; }
+.tab-card input { position: absolute; right: 11px; top: 11px; width: 18px; height: 18px; accent-color: var(--mint); cursor: pointer; }
+.flags { display: flex; gap: 4px; position: absolute; right: 45px; top: 15px; color: var(--mint); pointer-events: none; }

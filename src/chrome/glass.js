@@ -68,6 +68,7 @@ function scheduleFrame(frame) {
 
 function applyMaterial() {
   const prefs = model.preferences;
+  document.body.dataset.accent = prefs.accent;
   document.body.classList.toggle('still', !prefs.motion);
   document.body.classList.toggle('clear-home', model.home && prefs.transparent);
   panel.style.setProperty('--blur', prefs.blur + 'px');

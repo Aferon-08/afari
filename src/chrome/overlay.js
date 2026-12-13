@@ -26,7 +26,7 @@ function position() {
     top = model.y + 2;
     if (left + width > innerWidth - gutter) left = model.x - width;
     if (top + height > innerHeight - gutter) top = model.y - height;
-  } else if (['settings', 'library', 'sets', 'reader', 'books'].includes(model.kind)) {
+  } else if (['settings', 'library', 'sets', 'reader', 'books', 'palette', 'overview'].includes(model.kind)) {
     top = (innerHeight - height) / 2;
   } else if (model.kind !== 'search') {
     left = model.x ?? 19;
@@ -56,7 +56,7 @@ const sectionsByList = {
 };
 
 function matchesQuery(item, text) {
-  return (item.title + ' ' + item.url).toLowerCase().includes(text.trim().toLowerCase());
+  return (item.title + ' ' + item.url + ' ' + (item.folder || '')).toLowerCase().includes(text.trim().toLowerCase());
 }
 
 function pageRow(item, list, removable) {
@@ -202,6 +202,10 @@ function drawLibrary() {
   const list = node('div', 'library-list');
   const footer = node('footer', 'library-info');
   content.append(header, nav, filter, list, footer);
+  const folder = node('select', 'folders');
+  folder.setAttribute('aria-label', 'Папка закладок');
+  filter.after(folder);
+  folder.onchange = render;
   let current = model.section;
   for (const key of ['bookmarks', 'history', 'recent']) {
     const tab = node('button');
@@ -217,9 +221,24 @@ function drawLibrary() {
   }
   function render() {
     for (const tab of nav.children) tab.setAttribute('aria-pressed', String(tab.dataset.list === current));
-    const items = model.library[current].filter(item => matchesQuery(item, filter.value));
+    const previous = folder.value;
+    folder.hidden = current !== 'bookmarks';
+    const folders = [...new Set(model.library.bookmarks.map(item => item.folder).filter(Boolean))].sort();
+    folder.replaceChildren(new Option('Все папки', ''), ...folders.map(name => new Option(name, name)));
+    if (folders.includes(previous)) folder.value = previous;
+    const items = model.library[current].filter(item => matchesQuery(item, filter.value) &&
+      (folder.hidden || !folder.value || item.folder === folder.value));
     const off = current === 'history' && !model.preferences.keepHistory;
-    list.replaceChildren(...items.map(item => pageRow(item, current, true)));
+    list.replaceChildren(...items.map(item => {
+      const row = pageRow(item, current, true);
+      if (current === 'bookmarks') {
+        const edit = button('Изменить название и папку', 'edit');
+        edit.onclick = () => editBookmark(row, item, render);
+        row.lastChild.before(edit);
+        if (item.folder) row.querySelector('small').prepend(item.folder + ' · ');
+      }
+      return row;
+    }));
     if (!items.length) {
       const empty = node('div', 'library-empty');
       empty.append(icon(sectionsByList[current][1]), filter.value ? 'Ничего не найдено' :
@@ -229,6 +248,13 @@ function drawLibrary() {
     footer.replaceChildren(node('span', '', current === 'recent' ? 'До выхода из Afari' :
       current === 'history' ? (off ? 'Запись выключена' : 'До 500 адресов на устройстве') :
       'Сохранено · ' + model.library.bookmarks.length));
+    if (current === 'bookmarks') {
+      for (const [mode, label] of [['import', 'Импорт'], ['export', 'Экспорт']]) {
+        const action = node('button', '', label);
+        action.onclick = () => act('bookmark-transfer', mode);
+        footer.append(action);
+      }
+    }
     if (current === 'history') {
       const settings = node('button', '', 'Настроить');
       settings.onclick = () => act('settings', 'data');
@@ -268,7 +294,7 @@ function suggestions(input) {
     const quick = !input.value.trim();
     results.classList.toggle('tiles', quick);
     if (quick) {
-      for (const item of model.library.bookmarks.slice(0, 6)) {
+      for (const item of model.preferences.showTiles ? model.library.bookmarks.slice(0, 6) : []) {
         results.append(favoriteTile(item, () => act('library-open', { list: 'bookmarks', url: item.url })));
       }
       position();
@@ -367,20 +393,25 @@ function drawMenu() {
 
 const sections = [
   ['Основные', 'settings', [
-    ['engine', 'Поисковая система', { duckduckgo: 'DuckDuckGo', google: 'Google', bing: 'Bing' }],
+    ['engine', 'Поисковая система', { duckduckgo: 'DuckDuckGo', google: 'Google', bing: 'Bing', yandex: 'Яндекс', youtube: 'YouTube', wiki: 'Википедия' }],
     ['restore', 'Восстанавливать вкладки при запуске'],
     ['autoSearch', 'Показывать поиск в пустом окне'],
     ['zoom', 'Масштаб страниц', [50, 200, 5, '%']]
   ]],
   ['Стекло', 'image', [
+    ['accent', 'Цвет стекла', { mint: 'Мята', iris: 'Ирис', sky: 'Небо', peach: 'Персик', rose: 'Роза' }],
     ['adaptive', 'Подбирать цвет по странице'],
     ['transparent', 'Стеклянный фон без вкладок'],
     ['refraction', 'Преломление', [0, 32, 1, '%']],
     ['blur', 'Размытие', [0, 24, 1, ' px']],
     ['tint', 'Затемнение', [30, 85, 1, '%']],
+    ['eco', 'Экономить энергию · до 30 кадров/с'],
     ['motion', 'Анимации интерфейса']
   ]],
   ['Вкладки', 'tabs', [
+    ['dense', 'Плотный список вкладок'],
+    ['rail', 'Ширина панели', [248, 320, 4, ' px']],
+    ['showTiles', 'Плитки закладок на старте'],
     ['compact', 'Компактная боковая панель'],
     ['backgroundLinks', 'Открывать ссылки из меню в фоне']
   ]],
@@ -581,6 +612,11 @@ document.addEventListener('keydown', event => {
 window.addEventListener('resize', position);
 
 subscribe(data => {
+  if (data.type === 'notice') {
+    const status = content.querySelector('.library-info span');
+    if (status) status.textContent = data.message;
+    return;
+  }
   if (data.type === 'frame') return scheduleFrame(data.image);
   if (data.type === 'preferences' && model) {
     model.preferences = data.preferences;
@@ -631,11 +667,13 @@ subscribe(data => {
   scheduleFrame(data.image);
   panel.dataset.kind = model.kind;
   if (changed) {
-    panel.className = 'glass floating ' + (['settings', 'downloads', 'library', 'sets', 'reader', 'books'].includes(model.kind) ? 'sheet' : model.kind);
+    panel.className = 'glass floating ' + (['settings', 'downloads', 'library', 'sets', 'reader', 'books', 'palette', 'overview'].includes(model.kind) ? 'sheet' : model.kind);
     panel.classList.toggle('incognito', model.private);
     panel.hidden = false;
     content.replaceChildren();
     document.body.classList.toggle('shade', model.kind !== 'menu' && Boolean(data.image));
+    if (model.kind === 'palette') drawPalette();
+    if (model.kind === 'overview') drawOverview();
     if (model.kind === 'reader') drawReader();
     if (model.kind === 'books') drawBooks();
     if (model.kind === 'sets') drawSets();

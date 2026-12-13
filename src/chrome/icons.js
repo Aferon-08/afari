@@ -1,6 +1,9 @@
 'use strict';
 
 const paths = {
+  grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  edit: 'M4 16L17 3l4 4L8 20H4zM14 6l4 4',
+  command: 'M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z',
   pause: 'M8 5v14M16 5v14',
   play: 'M6 4l13 8-13 8z',
   book: 'M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15',
