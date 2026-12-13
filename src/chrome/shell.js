@@ -116,6 +116,8 @@ function updateTabs(tabs, selected) {
     const title = tab.title || host || 'Страница';
     label.textContent = title;
     row.classList.toggle('pinned', !!tab.pinned);
+    row.classList.toggle('private-tab', tab.private);
+    if (tab.private) label.prepend(icon('private'));
     if (tab.pinned) label.prepend(icon('pin'));
     if (tab.muted) label.prepend(icon('mute'));
     row.classList.toggle('muted', tab.muted);

@@ -50,11 +50,7 @@ class Browser {
     this.library = new Library(saved?.library);
     this.railWidth = this.preferences.compact ? 66 : 248;
     this.webSession = session.fromPartition('persist:afari-sites');
-    this.webSession.setSpellCheckerEnabled(this.preferences.spellcheck);
-    this.webSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-    this.webSession.setPermissionCheckHandler(() => false);
-    this.webSession.setDisplayMediaRequestHandler((_request, callback) => callback({}));
-    this.webSession.on('will-download', (_event, download) => this.trackDownload(download));
+    this.configureSession(this.webSession);
 
     this.win = new BrowserWindow({
       width: 1320, height: 860, minWidth: 720, minHeight: 480,
@@ -144,11 +140,11 @@ class Browser {
     if (this.closed) return;
     const active = this.active;
     const nav = active?.contents.navigationHistory;
-    this.send(this.location, { type: 'location', active: active?.id, bookmarked: this.library.saved(active?.url), url: active?.url || '',
+    this.send(this.location, { type: 'location', private: !!active?.private, active: active?.id, bookmarked: this.library.saved(active?.url), url: active?.url || '',
       preferences: options(this.preferences), error: Boolean(active?.error) });
     this.send(this.chrome, {
       type: 'state', preferences: options(this.preferences),
-      tabs: this.tabs.map(({ id, url, title, icon, loading, pinned, contents }) => ({ id, url, title, icon, loading, pinned, muted: contents.isAudioMuted() })),
+      tabs: this.tabs.map(({ id, url, title, icon, loading, pinned, private: incognito, contents }) => ({ private: incognito, id, url, title, icon, loading, pinned, muted: contents.isAudioMuted() })),
       active: active?.id,
       favorites: active ? [] : this.library.bookmarks.slice(0, 6),
       back: nav?.canGoBack(),
@@ -182,11 +178,27 @@ class Browser {
     if (this.overlay && changed) this.sendOverlay();
   }
 
-  createTab(url, select = true) {
+  configureSession(sites, incognito = false) {
+    sites.setSpellCheckerEnabled(!incognito && this.preferences.spellcheck);
+    sites.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    sites.setPermissionCheckHandler(() => false);
+    sites.setDisplayMediaRequestHandler((_request, callback) => callback({}));
+    sites.on('will-download', (_event, download) => this.trackDownload(download, incognito));
+  }
+
+  privateSites() {
+    if (!this.privateSession) {
+      this.privateSession = session.fromPartition('private-' + (++this.serial), { cache: false });
+      this.configureSession(this.privateSession, true);
+    }
+    return this.privateSession;
+  }
+
+  createTab(url, select = true, incognito = false) {
     if (!webUrl(url) || this.tabs.length >= 60) return;
     const view = new WebContentsView({
       webPreferences: {
-        session: this.webSession,
+        session: incognito ? this.privateSites() : this.webSession,
         contextIsolation: true,
         sandbox: true,
         nodeIntegration: false,
@@ -197,7 +209,7 @@ class Browser {
     view.setBackgroundColor('#ffffff');
     view.setBorderRadius(12);
     const contents = view.webContents;
-    const tab = { id: ++this.serial, view, contents, url, title: '', icon: '', loading: false, error: '' };
+    const tab = { private: incognito, id: ++this.serial, view, contents, url, title: '', icon: '', loading: false, error: '' };
     this.tabs.push(tab);
 
     const change = () => {
@@ -210,7 +222,7 @@ class Browser {
       if (safe) {
         this.stopFind(tab);
         tab.url = safe;
-        if (this.preferences.keepHistory) this.library.remember('history', tab);
+        if (!incognito && this.preferences.keepHistory) this.library.remember('history', tab);
       }
       if (!tab.zoomApplied) {
         contents.setZoomFactor(this.preferences.zoom / 100);
@@ -231,7 +243,7 @@ class Browser {
     });
     contents.setWindowOpenHandler(({ url: target, disposition }) => {
       if (webUrl(target)) {
-        this.createTab(target, disposition !== 'background-tab');
+        this.createTab(target, disposition !== 'background-tab', incognito);
         if (disposition !== 'background-tab') this.closeOverlay();
       }
       return { action: 'deny' };
@@ -243,7 +255,7 @@ class Browser {
     });
     contents.on('page-title-updated', (_event, title) => {
       tab.title = title.slice(0, 512);
-      if (this.preferences.keepHistory) {
+      if (!incognito && this.preferences.keepHistory) {
         const item = this.library.history.find(item => item.url === tab.url);
         if (item && tab.title) item.title = tab.title;
       }
@@ -252,7 +264,7 @@ class Browser {
     contents.on('page-favicon-updated', async (_event, icons) => {
       const current = Symbol();
       tab.iconRequest = current;
-      const image = await readFavicon(this.webSession, icons);
+      const image = await readFavicon(contents.session, icons);
       if (tab.iconRequest === current && this.tabs.includes(tab)) {
         tab.icon = image;
         change();
@@ -339,7 +351,7 @@ class Browser {
     const index = this.tabs.indexOf(tab);
     if (index < 0) return;
     this.stopFind(tab);
-    this.library.remember('recent', tab);
+    if (!tab.private) this.library.remember('recent', tab);
     if (tab === this.active) {
       this.stopFrames();
       this.win.contentView.removeChildView(tab.view);
@@ -347,6 +359,12 @@ class Browser {
     }
     this.tabs.splice(index, 1);
     tab.contents.close();
+    if (tab.private && !this.tabs.some(other => other.private)) {
+      const session = this.privateSession;
+      this.privateSession = null;
+      this.downloads = this.downloads.filter(item => !item.private || item.download);
+      session.clearStorageData().catch(() => {});
+    }
     if (!this.active) {
       const next = this.tabs[index] || this.tabs.at(-1);
       if (next) this.selectTab(next);
@@ -442,13 +460,16 @@ class Browser {
     const { kind, revision, x, y, groups } = this.overlay;
     this.send(this.popup, {
       type: 'overlay', home: !this.active, kind, revision, x, y, groups,
+      private: !!this.overlay.private,
+      draft: this.overlay.draft,
       section: this.overlay.section,
       sets: kind === 'sets' ? this.sets : undefined,
       available: 60 - this.tabs.length,
       canSave: this.tabs.some(tab => !tab.private),
       library: ['search', 'library'].includes(kind) ? {
-        bookmarks: this.library.bookmarks, history: this.library.history, recent: this.library.recent,
-        tabs: this.tabs.map(({ id, title, url }) => ({ id, title, url }))
+        bookmarks: this.library.bookmarks, history: this.overlay.private ? [] : this.library.history,
+        recent: this.overlay.private ? [] : this.library.recent,
+        tabs: this.tabs.filter(tab => !!tab.private === !!this.overlay.private).map(({ id, title, url }) => ({ id, title, url }))
       } : undefined,
       frame: this.frame, image: this.validBackdrop(),
       preferences: options(this.preferences),
@@ -575,13 +596,14 @@ class Browser {
 
   save() {
     const { restore } = this.preferences;
+    const regular = this.tabs.filter(tab => !tab.private);
     const contents = {
       ...options(this.preferences),
       sets: this.sets,
       library: this.library,
-      active: restore ? this.active?.url : null,
-      activeIndex: restore ? this.tabs.indexOf(this.active) : -1,
-      tabs: restore ? this.tabs.map(({ url, pinned }) => ({ url, pinned })) : []
+      active: restore && !this.active?.private ? this.active?.url : null,
+      activeIndex: restore ? regular.indexOf(this.active) : -1,
+      tabs: restore ? regular.map(({ url, pinned }) => ({ url, pinned })) : []
     };
     try {
       fs.writeFileSync(this.profileFile + '.tmp', JSON.stringify(contents, null, 2), { mode: 0o600 });
@@ -591,7 +613,7 @@ class Browser {
     }
   }
 
-  trackDownload(download) {
+  trackDownload(download, incognito = false) {
     if (!this.preferences.askDownload && !smoke) {
       const filename = path.basename(download.getFilename());
       const target = path.join(app.getPath('downloads'), filename);
@@ -600,9 +622,10 @@ class Browser {
       }
     }
     const record = {
-      id: ++this.serial, name: download.getFilename(), state: 'progressing',
+      private: incognito, id: ++this.serial, name: download.getFilename(), state: 'progressing',
       received: 0, total: download.getTotalBytes(), download, path: ''
     };
+    const downloadSession = this.privateSession;
     this.downloads.unshift(record);
     download.on('updated', (_event, state) => {
       record.state = state;
@@ -613,6 +636,9 @@ class Browser {
       record.state = state;
       record.path = state === 'completed' ? download.getSavePath() : '';
       record.download = null;
+      if (incognito && !this.tabs.some(tab => tab.contents.session === downloadSession)) {
+        this.downloads = this.downloads.filter(item => item !== record);
+      }
       if (this.overlay?.kind === 'downloads') this.sendOverlay();
     });
   }
@@ -637,7 +663,7 @@ class Browser {
     else if (input.control && !input.alt) {
       action = {
         t: input.shift ? 'reopen' : 'new', d: 'bookmark', h: 'history', f: 'find',
-        k: 'sets', b: 'bookmarks', p: 'print', m: 'mute', w: 'close-active', l: 'address-focus', r: 'reload', j: 'downloads',
+        n: input.shift ? 'private' : undefined, k: 'sets', b: 'bookmarks', p: 'print', m: 'mute', w: 'close-active', l: 'address-focus', r: 'reload', j: 'downloads',
         '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'zoom-reset',
         tab: input.shift ? 'previous-tab' : 'next-tab'
       }[key];
@@ -736,7 +762,7 @@ class Browser {
         if (!active && this.library.saved(payload)) this.createTab(payload);
         break;
       case 'bookmark':
-        if (!active || active.error) return;
+        if (!active || active.private || active.error) return;
         this.library.toggle(active);
         this.update();
         this.scheduleSave();
@@ -769,7 +795,7 @@ class Browser {
         if (name === 'library-clear' && list !== 'bookmarks') this.library[list] = [];
         else if (name === 'library-remove') this.library.remove(list, payload.url);
         else if (name === 'library-open' && this.library[list].some(item => item.url === payload.url)) {
-          if (!this.createTab(payload.url)) return;
+          if (!this.createTab(payload.url, true, !!this.overlay.private)) return;
           if (list === 'recent') this.library.remove(list, payload.url);
           this.closeOverlay();
           break;
@@ -779,8 +805,12 @@ class Browser {
         this.sendOverlay();
         break;
       }
+      case 'private':
       case 'new':
-        this.openOverlay('search');
+        this.openOverlay('search', { private: name === 'private' || !!active?.private });
+        break;
+      case 'search-mode':
+        if (this.overlay?.kind === 'search') this.openOverlay('search', { private: !this.overlay.private, draft: typeof payload === 'string' ? payload.slice(0, 8192) : '' });
         break;
       case 'dismiss':
         this.closeOverlay();
@@ -788,7 +818,7 @@ class Browser {
       case 'submit': {
         const url = typeof payload === 'string' && resolveInput(payload.slice(0, 8192), this.preferences.engine);
         if (!url || this.overlay?.kind !== 'search') return;
-        if (this.createTab(url)) this.closeOverlay();
+        if (this.createTab(url, true, !!this.overlay.private)) this.closeOverlay();
         break;
       }
       case 'address': {
@@ -938,13 +968,13 @@ class Browser {
       'print': () => this.act('print'),
       'copy-page': () => clipboard.writeText(tab.url),
       'save-page': () => contents.downloadURL(tab.url),
-      'open-link': () => this.createTab(params.linkURL, !this.preferences.backgroundLinks),
+      'open-link': () => this.createTab(params.linkURL, !this.preferences.backgroundLinks, tab.private),
       'copy-link': () => clipboard.writeText(params.linkURL),
-      'open-image': () => this.createTab(params.srcURL),
+      'open-image': () => this.createTab(params.srcURL, true, tab.private),
       'copy-image': () => contents.copyImageAt(params.x, params.y),
       'copy-image-url': () => clipboard.writeText(params.srcURL),
       'save-image': () => { if (webUrl(params.srcURL)) contents.downloadURL(params.srcURL); },
-      'search-selection': () => this.createTab(searchUrl(params.selectionText.trim().slice(0, 2048), this.preferences.engine)),
+      'search-selection': () => this.createTab(searchUrl(params.selectionText.trim().slice(0, 2048), this.preferences.engine), true, tab.private),
       'undo': () => contents.undo(),
       'cut': () => contents.cut(),
       'copy': () => contents.copy(),
@@ -958,7 +988,7 @@ class Browser {
         tab.pinned = !tab.pinned;
         this.sortPinned();
       },
-      'duplicate': () => this.createTab(tab.url),
+      'duplicate': () => this.createTab(tab.url, true, tab.private),
       'copy-tab-url': () => clipboard.writeText(tab.url),
       'move-left': () => this.reorder(tab, this.tabs[this.tabs.indexOf(tab) - 1], false),
       'move-right': () => this.reorder(tab, this.tabs[this.tabs.indexOf(tab) + 1], true),

@@ -108,10 +108,12 @@ subscribe(data => {
   if (active !== data.active || document.activeElement !== address) address.value = url;
   active = data.active;
   mark.hidden = !active || address.hidden;
-  mark.disabled = data.error;
+  mark.disabled = data.error || data.private;
+  panel.classList.toggle('incognito', data.private);
+  addressIcon.title = data.private ? 'Приватная вкладка' : '';
   mark.setAttribute('aria-pressed', String(data.bookmarked));
-  mark.title = (data.bookmarked ? 'Удалить закладку' : 'Добавить закладку') + ' · Ctrl+D';
+  mark.title = data.private ? 'Закладки отключены в приватной вкладке' : (data.bookmarked ? 'Удалить закладку' : 'Добавить закладку') + ' · Ctrl+D';
   mark.setAttribute('aria-label', mark.title);
-  addressIcon.dataset.icon = url.startsWith('https:') ? 'lock' : 'search';
+  addressIcon.dataset.icon = data.private ? 'private' : url.startsWith('https:') ? 'lock' : 'search';
   applyIcons();
 });

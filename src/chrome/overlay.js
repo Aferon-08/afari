@@ -250,6 +250,7 @@ function drawSearch() {
   form.setAttribute('role', 'search');
   const input = node('input');
   input.id = 'query';
+  input.value = model.draft || '';
   input.placeholder = 'Введите адрес или запрос';
   input.setAttribute('aria-label', input.placeholder);
   input.autocomplete = 'off';
@@ -258,13 +259,20 @@ function drawSearch() {
   const submit = button('Открыть · Enter', 'enter', '', 'icon submit-hint');
   submit.type = 'submit';
   submit.append(node('kbd', '', 'Enter'));
-  hints.append(submit, node('kbd', '', 'Esc'));
+  const privacy = button(model.private ? 'Обычная вкладка' : 'Приватная вкладка · Ctrl+Shift+N', 'private');
+  privacy.setAttribute('aria-pressed', String(model.private));
+  privacy.onclick = () => act('search-mode', input.value);
+  hints.append(privacy, submit, node('kbd', '', 'Esc'));
   form.append(icon('search'), input, hints);
   form.addEventListener('submit', event => {
     event.preventDefault();
     act('submit', input.value);
   });
   content.append(form);
+  if (model.private) {
+    input.placeholder = 'Приватный поиск или адрес';
+    content.append(node('p', 'private-hint', 'Приватная вкладка · Отдельные cookie до закрытия последней приватной вкладки. Скачанные файлы останутся на диске.'));
+  }
   suggestions(input);
   input.focus({ preventScroll: true });
 }
@@ -521,6 +529,7 @@ subscribe(data => {
   panel.dataset.kind = model.kind;
   if (changed) {
     panel.className = 'glass floating ' + (['settings', 'downloads', 'library', 'sets'].includes(model.kind) ? 'sheet' : model.kind);
+    panel.classList.toggle('incognito', model.private);
     panel.hidden = false;
     content.replaceChildren();
     document.body.classList.toggle('shade', model.kind !== 'menu' && Boolean(data.image));
