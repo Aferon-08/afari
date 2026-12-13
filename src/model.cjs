@@ -42,7 +42,7 @@ function resolveInput(input, engine) {
 }
 
 const defaults = {
-  eco: false, accent: 'mint', dense: false, rail: 248, showTiles: true,
+  startPanel: true, stacked: false, ratio: 50, eco: false, accent: 'mint', dense: false, rail: 248, showTiles: true,
   keepHistory: false, compact: false, restore: true, engine: 'duckduckgo',
   adaptive: true, transparent: true, motion: true, refraction: 16,
   blur: 7, tint: 53, zoom: 100, backgroundLinks: false,
@@ -56,7 +56,7 @@ function options(saved) {
   }
   if (['mint', 'iris', 'sky', 'peach', 'rose'].includes(saved.accent)) values.accent = saved.accent;
   if (Object.hasOwn(engines, saved.engine)) values.engine = saved.engine;
-  for (const [key, min, max] of [['rail', 248, 320], ['blur', 0, 24], ['tint', 30, 85], ['refraction', 0, 32], ['zoom', 50, 200]]) {
+  for (const [key, min, max] of [['ratio', 35, 65], ['rail', 248, 320], ['blur', 0, 24], ['tint', 30, 85], ['refraction', 0, 32], ['zoom', 50, 200]]) {
     if (Number.isInteger(saved[key])) values[key] = Math.max(min, Math.min(max, saved[key]));
   }
   return values;

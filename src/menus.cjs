@@ -2,7 +2,7 @@
 
 const item = (id, label, icon, key = '', enabled = true) => ({ id, label, icon, key, enabled });
 
-function pageMenu(params, navigation) {
+function pageMenu(params, navigation, incognito) {
   const groups = [];
   if (params.linkURL) {
     groups.push([
@@ -29,6 +29,7 @@ function pageMenu(params, navigation) {
   } else if (params.selectionText.trim()) {
     groups.push([
       item('copy', 'Копировать', 'copy', 'Ctrl+C', params.editFlags.canCopy),
+      ...(!incognito ? [item('quote', 'В заметку к странице', 'edit')] : []),
       item('reader', 'Читать выделенное', 'book', 'F9'),
       item('search-selection', 'Найти выделенный текст', 'search')
     ]);
@@ -42,6 +43,7 @@ function pageMenu(params, navigation) {
       item('copy-page', 'Копировать адрес страницы', 'link'),
       item('reader', 'Режим чтения', 'book', 'F9'),
       item('find', 'Найти на странице', 'search', 'Ctrl+F'),
+      item('page-tools', 'Инструменты страницы', 'image', 'Ctrl+S'),
       item('print', 'Печать', 'print', 'Ctrl+P'),
       item('save-page', 'Загрузить страницу', 'download')
     ]);
@@ -49,8 +51,9 @@ function pageMenu(params, navigation) {
   return groups;
 }
 
-function tabMenu(canCloseOthers, muted, pinned) {
+function tabMenu(canCloseOthers, muted, pinned, canPair) {
   return [[
+    item('pair-with', 'Открыть рядом', 'sidebar', '', canPair),
     item('pin', pinned ? 'Открепить вкладку' : 'Закрепить вкладку', 'pin'),
     item('mute', muted ? 'Включить звук' : 'Выключить звук', 'mute', 'Ctrl+M'),
     item('duplicate', 'Дублировать вкладку', 'copy'),

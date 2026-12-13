@@ -1,6 +1,11 @@
 'use strict';
 
 const commands = [
+  ['timeline', 'history', 'Переходы во вкладке', '', true],
+  ['split', 'sidebar', 'Две страницы рядом', 'Ctrl Shift S', true],
+  ['page-tools', 'image', 'Экспорт PDF, снимок и масштаб', 'Ctrl S', true],
+  ['notes', 'edit', 'Заметки к страницам', 'Ctrl Shift O'],
+  ['fullscreen', 'maximize', 'Полноэкранный режим', 'F11'],
   ['overview', 'grid', 'Обзор вкладок', 'Ctrl Shift A'],
   ['new', 'new', 'Новая вкладка', 'Ctrl T'],
   ['private', 'private', 'Приватная вкладка', 'Ctrl Shift N'],
@@ -34,6 +39,7 @@ function drawPalette() {
   input.oninput = () => {
     results.replaceChildren();
     for (const [action, glyph, label, keys, page] of commands) {
+      if (action === 'notes' && model.private) continue;
       if (page && model.home) continue;
       if (!(label + ' ' + (keys || '') + ' ' + action).toLowerCase().includes(input.value.toLowerCase().trim())) continue;
       const row = node('button', 'page-link');

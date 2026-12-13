@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { clipboard } = require('electron');
+const { clipboard, screen } = require('electron');
 const { execFileSync } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
 
@@ -43,6 +43,13 @@ module.exports = async function smoke(browser) {
   if (process.env.AFARI_TEST_RESTORE === '1') {
     await until('restored active tab loaded', () => browser.active?.title === 'Cool glass' && !browser.active.loading);
     assert.deepEqual(browser.tabs.map(({ url }) => new URL(url).pathname), ['/cool', '/warm']);
+    assert.equal(browser.pair?.length, 2);
+    assert.equal(browser.preferences.stacked, true);
+    assert.equal(browser.preferences.ratio, 55);
+    assert.equal(browser.notes.get(base + '/cool')?.text, 'Тест заметки');
+    assert.equal(browser.siteZoom.get('127.0.0.1'), 110);
+    const targetWidth = Math.min(930, screen.getPrimaryDisplay().workAreaSize.width);
+    assert(Math.abs(browser.win.getContentSize()[0] - targetWidth) <= 1);
     assert.equal(browser.preferences.compact, true);
     assert.equal(browser.preferences.engine, 'bing');
     assert.equal(browser.preferences.accent, 'iris');
@@ -71,6 +78,7 @@ module.exports = async function smoke(browser) {
     getComputedStyle(document.querySelector('.surface')).backgroundImage.includes('gradient') &&
     getComputedStyle(document.querySelector('.surface')).boxShadow !== 'none'`);
   assert(await homeGlass());
+  assert.equal(await overlay('document.querySelectorAll(".start-links button").length'), 4);
   input(browser.popup, 'Escape');
   await until('escape reveals empty window', () => !browser.overlay && !browser.layer.getVisible());
   await chrome('document.querySelector(".empty button").click()');
@@ -145,7 +153,7 @@ module.exports = async function smoke(browser) {
   let frames = 0;
   const accept = browser.acceptFrame.bind(browser);
   browser.acceptFrame = (...args) => { frames++; accept(...args); };
-  await cool.contents.executeJavaScript(`document.body.animate([{opacity:1},{opacity:.2}],{duration:500,iterations:3})`);
+  await cool.contents.executeJavaScript(`document.documentElement.style.background="white";document.body.animate([{opacity:1},{opacity:.2}],{duration:500,iterations:3})`);
   await delay(1100);
   browser.acceptFrame = accept;
   console.log('Compositor frames in 1.1s:', frames);
@@ -187,6 +195,12 @@ module.exports = async function smoke(browser) {
   await until('forward navigation', () => cool.title === 'Warm glass');
   input(cool.contents, 'Left', ['alt']);
   await until('second back navigation', () => cool.title === 'Cool glass');
+  browser.act('timeline');
+  await until('timeline', () => overlay('document.querySelectorAll("[data-kind=timeline] .page-link").length >= 2'));
+  await overlay('document.querySelector(".page-link:not(.chosen)").click()');
+  await until('jump to warm', () => cool.title === 'Warm glass' && !browser.layer.getVisible());
+  browser.act('back');
+  await until('jump back', () => cool.title === 'Cool glass');
   console.log('PASS Ctrl+T, search routing, Ctrl+W, Ctrl+L, back and forward');
 
   await chrome(`(() => {
@@ -307,6 +321,10 @@ module.exports = async function smoke(browser) {
   await until('private tab', () => browser.active.private && !browser.active.loading && browser.active.title);
   const secret = browser.active;
   assert(!secret.contents.session.isPersistent());
+  browser.pairWith(cool);
+  assert(!browser.pair);
+  browser.act('notes');
+  assert(!browser.overlay);
   await secret.contents.executeJavaScript('localStorage.setItem("private", "yes")');
   assert.equal(await cool.contents.executeJavaScript('localStorage.getItem("private")'), null);
   browser.save();
@@ -376,6 +394,63 @@ module.exports = async function smoke(browser) {
   await until('theme applied', () => chrome('document.body.dataset.accent === "iris" && document.querySelector(".tab-row").offsetHeight === 31'));
   await dismiss();
   console.log('PASS command search, tab overview, bookmark editor and appearance');
+  input(cool.contents, 'S', ['control', 'shift']);
+  await until('split picker', () => overlay('!!document.querySelector("[data-kind=split] .page-link")'));
+  await overlay('document.querySelector(".page-link").click()');
+  await until('paired', () => browser.pair?.length === 2 && !browser.layer.getVisible());
+  assert.equal(browser.pair[0], cool);
+  assert(warm.view.getBounds().x > cool.view.getBounds().x);
+  await until('divider ready', () => chrome('!document.querySelector("#divider").hidden'));
+  const handle = browser.divider;
+  const moveX = handle.x + 5;
+  browser.chrome.sendInputEvent({ type: 'mouseDown', x: moveX, y: 210, button: 'left', clickCount: 1 });
+  browser.chrome.sendInputEvent({ type: 'mouseMove', x: moveX + 50, y: 210, modifiers: ['leftButtonDown'] });
+  browser.chrome.sendInputEvent({ type: 'mouseUp', x: moveX + 50, y: 210, button: 'left', clickCount: 1 });
+  await until('drag divider', () => browser.preferences.ratio > 50);
+  browser.act('resize-pair', 50);
+  await until('divider reset', () => chrome('document.querySelector("#divider").getAttribute("aria-valuenow") === "50"'));
+  await chrome('document.querySelector("#divider").dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowRight"}))');
+  await until('resized panes', () => browser.preferences.ratio === 55 && cool.view.getBounds().width > warm.view.getBounds().width);
+  warm.contents.focus();
+  await until('active right side', () => browser.active === warm);
+  assert(browser.bar.getBounds().x > warm.view.getBounds().x);
+  if (process.env.AFARI_TEST_ARTIFACTS && process.platform === 'linux') {
+    await delay(350);
+    execFileSync('import', ['-window', 'root', path.join(process.env.AFARI_TEST_ARTIFACTS, 'split.png')]);
+  }
+  browser.act('split');
+  await until('layout picker', () => browser.layer.getVisible() && overlay('model?.paired && document.querySelector("[data-kind=split] input")?.value === "55"'));
+  await overlay('document.querySelector(".workspace-button").click()');
+  await until('stacked panes', () => warm.view.getBounds().y > cool.view.getBounds().y);
+  browser.act('pair-swap');
+  await until('swapped', () => warm.view.getBounds().y < cool.view.getBounds().y && !browser.layer.getVisible());
+  browser.selectTab(cool);
+  assert(browser.bar.getBounds().y > cool.view.getBounds().y);
+  browser.act('pair-end');
+  assert.equal(cool.view.getBounds().width, 852);
+  input(cool.contents, 'S', ['control']);
+  await until('page tools', () => overlay('!!document.querySelector(".zoom-tools")'));
+  await overlay('document.querySelector(".zoom-tools button:last-child").click()');
+  await until('per-host zoom', () => browser.siteZoom.get('127.0.0.1') === 110);
+  await dismiss();
+  const { renderPage } = require('../src/export.cjs');
+  const png = await renderPage(cool.contents, 'png');
+  const pdf = await renderPage(cool.contents, 'pdf');
+  assert.equal(png.toString('ascii', 1, 4), 'PNG');
+  assert.equal(pdf.toString('ascii', 0, 4), '%PDF');
+  browser.act('notes');
+  await until('editor', () => overlay('!!document.querySelector(".note-editor textarea")'));
+  await browser.popup.insertText('Тест заметки');
+  await dismiss();
+  browser.act('notes');
+  await until('draft restored', () => browser.layer.getVisible() && overlay('document.querySelector(".note-editor textarea")?.value === "Тест заметки"'));
+  if (process.env.AFARI_TEST_ARTIFACTS) {
+    await delay(330);
+    fs.writeFileSync(path.join(process.env.AFARI_TEST_ARTIFACTS, 'notes.png'), (await browser.popup.capturePage()).toPNG());
+  }
+  input(browser.popup, 'S', ['control']);
+  await until('saved note', () => browser.notes.get(cool.url)?.text === 'Тест заметки' && !browser.layer.getVisible());
+  console.log('PASS split layouts, focus, swap, page zoom, PNG, PDF and notes');
   const extra = browser.createTab(base + '/history-test');
   await until('record navigation', () => browser.library.history[0]?.url === extra.url);
   browser.act('history');
@@ -402,6 +477,7 @@ module.exports = async function smoke(browser) {
   const coolRestored = browser.active;
   browser.createTab(base + '/warm', false);
   await until('final state ready to save', () => coolRestored.title === 'Cool glass');
+  browser.pairWith(browser.tabs[1]);
   console.log('PASS settings, downloads panel, closing last tab, preparing session for restart');
   browser.win.close();
 };

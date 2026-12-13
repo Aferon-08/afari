@@ -6,6 +6,9 @@ const addressIcon = document.querySelector('.address-icon');
 let url = '';
 let active;
 applyIcons();
+const pageTools = button('Инструменты страницы · Ctrl+S', 'more');
+pageTools.hidden = true;
+pageTools.onclick = () => act('page-tools');
 const mark = button('Добавить закладку · Ctrl+D', 'bookmark');
 mark.id = 'bookmark';
 mark.hidden = true;
@@ -23,10 +26,11 @@ const next = button('Следующее · Enter', 'down');
 const done = button('Закрыть поиск · Esc', 'close');
 const tools = [find, matches, prev, next, done];
 for (const el of tools) el.hidden = true;
-panel.append(mark, ...tools);
+panel.append(mark, pageTools, ...tools);
 function findMode(on) {
   for (const el of tools) el.hidden = !on;
   address.hidden = on;
+  pageTools.hidden = on || !active;
   mark.hidden = on || !active;
   if (on) {
     find.focus();
@@ -107,6 +111,7 @@ subscribe(data => {
   url = data.url;
   if (active !== data.active || document.activeElement !== address) address.value = url;
   active = data.active;
+  pageTools.hidden = !active || address.hidden;
   mark.hidden = !active || address.hidden;
   mark.disabled = data.error || data.private;
   panel.classList.toggle('incognito', data.private);

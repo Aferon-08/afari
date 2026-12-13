@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, WebContentsView, Menu, clipboard, ipcMain, session, shell } = require('electron');
+const { app, screen, BrowserWindow, WebContentsView, Menu, clipboard, ipcMain, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { options, webUrl, searchUrl, resolveInput, restoreProfile } = require('./model.cjs');
@@ -12,6 +12,8 @@ const { Library } = require('./library.cjs');
 const { tabSet, restoreSets } = require('./sets.cjs');
 const { article, restoreArticles } = require('./reader.cjs');
 const { transferBookmarks, organize } = require('./organizer.cjs');
+const { panes, restorePair, restoreNotes, restoreZoom } = require('./workspace.cjs');
+const { exportPage } = require('./export.cjs');
 const smoke = !app.isPackaged && process.argv.includes('--afari-smoke');
 if (smoke && process.env.AFARI_TEST_PROFILE) app.setPath('userData', process.env.AFARI_TEST_PROFILE);
 app.enableSandbox();
@@ -48,6 +50,9 @@ class Browser {
       if (error.code !== 'ENOENT') console.error('Unable to read Afari state:', error.message);
     }
     this.preferences = restoreProfile(saved);
+    this.notes = restoreNotes(saved?.notes);
+    this.siteZoom = restoreZoom(saved?.siteZoom);
+    this.pair = null;
     this.articles = restoreArticles(saved?.articles);
     this.sets = restoreSets(saved?.sets);
     this.library = new Library(saved?.library);
@@ -55,8 +60,11 @@ class Browser {
     this.webSession = session.fromPartition('persist:afari-sites');
     this.configureSession(this.webSession);
 
+    const workArea = screen.getPrimaryDisplay().workAreaSize;
     this.win = new BrowserWindow({
-      width: 1320, height: 860, minWidth: 720, minHeight: 480,
+      width: Math.min(workArea.width, Number.isInteger(saved?.width) ? Math.max(720, saved.width) : 1320),
+      height: Math.min(workArea.height, Number.isInteger(saved?.height) ? Math.max(480, saved.height) : 860),
+      minWidth: 720, minHeight: 480,
       frame: false, show: false,
       // Let DWM composite the desktop behind the translucent renderer.
       ...(process.platform === 'win32' ? { backgroundMaterial: 'acrylic' } : {}),
@@ -85,6 +93,7 @@ class Browser {
     const trusted = (event, contents) => event.sender === contents
       && event.senderFrame === contents.mainFrame;
     ipcMain.on('afari:ready', event => {
+      if (trusted(event, this.chrome)) this.send(this.chrome, { type: 'divider', divider: this.divider });
       if (trusted(event, this.location)) this.addressSample = null;
       if (trusted(event, this.chrome) || trusted(event, this.location)) this.update();
       if (trusted(event, this.popup) && this.overlay) this.sendOverlay();
@@ -96,6 +105,9 @@ class Browser {
     this.location.loadFile(path.join(__dirname, 'chrome', 'address.html'));
     this.chrome.loadFile(path.join(__dirname, 'chrome', 'index.html'));
     this.popup.loadFile(path.join(__dirname, 'chrome', 'overlay.html'));
+    for (const event of ['enter-full-screen', 'leave-full-screen']) {
+      this.win.on(event, () => { this.layout(); this.update(); });
+    }
     this.win.on('resize', () => this.layout());
     this.win.on('maximize', () => this.update());
     this.win.on('unmaximize', () => this.update());
@@ -116,6 +128,7 @@ class Browser {
       this.location.close();
     });
     this.win.once('ready-to-show', () => {
+      if (saved?.maximized) this.win.maximize();
       this.win.show();
       this.armed = true;
       if (!this.active && this.preferences.autoSearch) this.openOverlay('search');
@@ -128,7 +141,11 @@ class Browser {
         const tab = this.createTab(url, false);
         tab.pinned = saved?.tabs?.[i]?.pinned === true;
       });
-      if (urls.length) this.selectTab(this.tabs[this.preferences.activeIndex] || this.tabs[0]);
+      if (urls.length) {
+        this.selectTab(this.tabs[this.preferences.activeIndex] || this.tabs[0]);
+        const pair = restorePair(saved?.pair, this.tabs, this.active);
+        if (pair) this.setPair(pair);
+      }
     }
     this.layout();
     this.captureAddress();
@@ -148,7 +165,7 @@ class Browser {
     this.send(this.chrome, {
       type: 'state', preferences: options(this.preferences),
       tabs: this.tabs.map(({ id, url, title, icon, loading, pinned, private: incognito, contents }) => ({ private: incognito, id, url, title, icon, loading, pinned, muted: contents.isAudioMuted() })),
-      active: active?.id,
+      active: active?.id, pair: this.pair?.map(tab => tab.id),
       favorites: active || !this.preferences.showTiles ? [] : this.library.bookmarks.slice(0, 6),
       back: nav?.canGoBack(),
       forward: nav?.canGoForward(),
@@ -163,8 +180,26 @@ class Browser {
   layout() {
     if (this.closed) return;
     const [width, height] = this.win.getContentSize();
-    const x = this.railWidth;
-    const next = { x, y: 10, width: Math.max(0, width - x - 12), height: Math.max(0, height - 22) };
+    const x = this.win.isFullScreen() && this.active && !this.active.error ? 0 : this.railWidth;
+    const area = !x ? { x: 0, y: 0, width, height } : { x, y: 10, width: Math.max(0, width - x - 12), height: Math.max(0, height - 22) };
+    let next = area;
+    let divider;
+    if (this.pair) {
+      const stacked = this.preferences.stacked || area.width < 630;
+      const bounds = panes(area, this.preferences.ratio, stacked);
+      divider = { area, stacked, ratio: this.preferences.ratio,
+        x: stacked ? area.x : bounds[1].x - 10, y: stacked ? bounds[1].y - 10 : area.y,
+        width: stacked ? area.width : 10, height: stacked ? 10 : area.height };
+      this.pair.forEach((tab, i) => {
+        if (tab === this.active) next = bounds[i];
+        else {
+          tab.view.setBounds(bounds[i]);
+          tab.view.setVisible(true);
+        }
+      });
+    }
+    if (divider || this.divider) this.send(this.chrome, { type: 'divider', divider });
+    this.divider = divider;
     const changed = Object.keys(next).some(key => this.frame[key] !== next[key]);
     if (changed) {
       this.frame = next;
@@ -175,8 +210,8 @@ class Browser {
       this.active.view.setBounds(this.frame);
       this.active.view.setVisible(!this.active.error);
     }
-    const barWidth = Math.min(608, next.width - 64);
-    this.bar.setBounds({ x: x + Math.round((next.width - barWidth) / 2), y: 19, width: barWidth, height: 38 });
+    const barWidth = Math.min(608, next.width - (this.pair ? 14 : 64));
+    this.bar.setBounds({ x: next.x + Math.round((next.width - barWidth) / 2), y: next.y + 9, width: barWidth, height: 38 });
     this.layer.setBounds({ x: 0, y: 0, width, height });
     if (this.overlay && changed) this.sendOverlay();
   }
@@ -227,9 +262,9 @@ class Browser {
         tab.url = safe;
         if (!incognito && this.preferences.keepHistory) this.library.remember('history', tab);
       }
-      if (!tab.zoomApplied) {
-        contents.setZoomFactor(this.preferences.zoom / 100);
-        tab.zoomApplied = true;
+      if (safe && tab.zoomHost !== new URL(safe).hostname) {
+        tab.zoomHost = new URL(safe).hostname;
+        contents.setZoomFactor(this.zoomFor(tab) / 100);
       }
       tab.error = '';
       if (tab === this.active) this.layout();
@@ -287,13 +322,18 @@ class Browser {
     contents.on('did-fail-load', (_event, code, description, _url, main) => {
       if (!main || code === -3) return;
       tab.error = description;
+      if (this.pair?.includes(tab)) this.setPair(null);
       if (tab === this.active) this.layout();
       change();
     });
     contents.on('render-process-gone', () => {
       tab.error = 'Процесс страницы завершился';
+      if (this.pair?.includes(tab)) this.setPair(null);
       if (tab === this.active) this.layout();
       change();
+    });
+    contents.on('focus', () => {
+      if (!this.overlay) this.activatePane(tab, false);
     });
     contents.on('before-input-event', (event, input) => {
       if (tab === this.active) this.shortcut(event, input);
@@ -304,11 +344,12 @@ class Browser {
       }
     });
     contents.on('context-menu', (_event, params) => {
+      this.activatePane(tab, false);
       if (tab !== this.active) return;
       this.openOverlay('menu', {
         tabId: tab.id, params,
         x: this.frame.x + params.x, y: this.frame.y + params.y,
-        groups: pageMenu(params, contents.navigationHistory)
+        groups: pageMenu(params, contents.navigationHistory, tab.private)
       });
     });
 
@@ -330,8 +371,49 @@ class Browser {
     this.scheduleSave();
   }
 
+  setPair(pair) {
+    const old = this.pair;
+    if (old) for (const tab of old) {
+      if (tab !== this.active) this.win.contentView.removeChildView(tab.view);
+    }
+    this.pair = pair;
+    if (pair) {
+      const other = pair.find(tab => tab !== this.active);
+      this.win.contentView.addChildView(other.view, 0);
+    }
+    this.layout();
+    this.update();
+    this.scheduleSave();
+  }
+
+  activatePane(tab, focus = true) {
+    if (!this.pair?.includes(tab) || this.active === tab || this.closed) return;
+    this.stopFind(this.active);
+    this.stopFrames();
+    this.active = tab;
+    this.layout();
+    if (focus) this.focusPage();
+    if (this.overlay) this.startFrames();
+    this.captureAmbient();
+    this.update();
+    this.scheduleSave();
+  }
+
+  pairWith(tab) {
+    if (!this.active || !tab || this.active === tab || this.active.error || tab.error ||
+        tab.private !== this.active.private) return;
+    this.setPair([this.active, tab]);
+    this.closeOverlay();
+  }
+
+  zoomFor(tab) {
+    return (!tab.private && this.siteZoom.get(new URL(tab.url).hostname)) || this.preferences.zoom;
+  }
+
   selectTab(tab) {
     if (!tab || tab === this.active) return;
+    if (this.pair?.includes(tab)) return this.activatePane(tab);
+    if (this.pair) this.setPair(null);
     this.stopFrames();
     if (this.active) this.win.contentView.removeChildView(this.active.view);
     this.stopFind(this.active);
@@ -354,6 +436,10 @@ class Browser {
   closeTab(tab, showSearch = true) {
     const index = this.tabs.indexOf(tab);
     if (index < 0) return;
+    if (this.pair?.includes(tab)) {
+      if (tab === this.active) this.activatePane(this.pair.find(other => other !== tab));
+      this.setPair(null);
+    }
     this.stopFind(tab);
     if (!tab.private) this.library.remember('recent', tab);
     if (tab === this.active) {
@@ -373,6 +459,7 @@ class Browser {
       const next = this.tabs[index] || this.tabs.at(-1);
       if (next) this.selectTab(next);
       else {
+        this.layout();
         this.lastBackdrop = null;
         this.send(this.chrome, { type: 'ambient', image: '' });
         if (showSearch && this.preferences.autoSearch) this.openOverlay('search');
@@ -469,7 +556,14 @@ class Browser {
       article: this.overlay.article,
       articles: ['reader', 'books'].includes(kind) ? this.articles.map(({ url, title }) => ({ url, title })) : undefined,
       current: this.active?.id,
-      overview: kind === 'overview' ? this.tabs.filter(t => t.private === this.active?.private)
+      timeline: this.overlay.timeline,
+      note: this.overlay.note,
+      notes: kind === 'notes' ? [...this.notes.values()] : undefined,
+      narrow: this.win.getContentSize()[0] - this.railWidth - 12 < 630,
+      paired: !!this.pair,
+      page: this.active ? { url: this.active.url, title: this.active.title, private: this.active.private,
+        zoom: Math.round(this.active.contents.getZoomFactor() * 100) } : null,
+      overview: ['overview', 'split'].includes(kind) ? this.tabs.filter(t => t.private === this.active?.private)
         .map(({ id, title, url, pinned, icon, contents }) => ({
           id, title, url, pinned, icon, muted: contents.isAudioMuted(), audible: contents.isCurrentlyAudible()
         })) : undefined,
@@ -512,7 +606,7 @@ class Browser {
           // A resize or navigation can invalidate the compositor surface.
         }
       }
-      if (this.stream === stream) {
+      if (this.stream === stream && !this.closed && !this.win.isDestroyed()) {
         const moving = performance.now() < stream.motionUntil;
         const fps = this.preferences.eco ? (moving ? 30 : 5) : (moving ? 60 : 15);
         const interval = !region || this.win.isMinimized() ? 120 : 1000 / fps;
@@ -617,9 +711,14 @@ class Browser {
 
   save() {
     const { restore } = this.preferences;
+    const { width, height } = this.win.getNormalBounds();
     const regular = this.tabs.filter(tab => !tab.private);
     const contents = {
       ...options(this.preferences),
+      width, height, maximized: this.win.isMaximized(),
+      pair: restore && this.pair && !this.active.private ? this.pair.map(tab => regular.indexOf(tab)) : null,
+      notes: [...this.notes.values()],
+      siteZoom: [...this.siteZoom],
       articles: this.articles,
       sets: this.sets,
       library: this.library,
@@ -691,11 +790,20 @@ class Browser {
     if (input.type !== 'keyDown') return;
     const key = /^Key[A-Z]$/.test(input.code) ? input.code.slice(3).toLowerCase() : input.key.toLowerCase();
     let action;
-    if (this.findTab && key === 'escape') action = 'find-end';
+    if (this.overlay?.kind === 'notes' && input.control && key === 's') {
+      event.preventDefault();
+      this.send(this.popup, { type: 'save-note' });
+      return;
+    }
+    if (key === 'f11') action = 'fullscreen';
+    else if (key === 'escape' && !this.overlay && !this.findTab && this.win.isFullScreen()) action = 'fullscreen';
+    else if (this.findTab && key === 'escape') action = 'find-end';
     else if (this.overlay && key === 'escape') action = 'dismiss';
     else if (input.control && !input.alt) {
       action = {
         t: input.shift ? 'reopen' : 'new', d: 'bookmark', h: 'history', f: 'find',
+        o: input.shift ? 'notes' : undefined,
+        s: input.shift ? 'split' : 'page-tools',
         n: input.shift ? 'private' : undefined, k: 'sets', b: 'bookmarks', a: input.shift ? 'overview' : undefined, p: input.shift ? 'palette' : 'print', m: 'mute', w: 'close-active', l: 'address-focus', r: 'reload', j: 'downloads',
         '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'zoom-reset',
         tab: input.shift ? 'previous-tab' : 'next-tab'
@@ -724,6 +832,96 @@ class Browser {
           ? { x: left, y: top, width: right - left, height: bottom - top } : null;
         break;
       }
+      case 'timeline': {
+        if (!active) return;
+        const nav = active.contents.navigationHistory;
+        const index = nav.getActiveIndex();
+        const timeline = nav.getAllEntries().map(({ title, url }, i) => ({
+          title, url, current: i === index, before: i < index, index: i
+        })).filter(entry => webUrl(entry.url)).reverse();
+        this.openOverlay('timeline', { private: active.private, tabId: active.id, timeline });
+        break;
+      }
+      case 'jump': {
+        const panel = this.overlay;
+        if (!active || panel?.kind !== 'timeline' || panel.tabId !== active.id) return;
+        const entry = panel.timeline.find(item => item.index === payload);
+        const nav = active.contents.navigationHistory;
+        if (entry && nav.getAllEntries()[payload]?.url === entry.url) {
+          this.closeOverlay();
+          if (nav.getActiveIndex() !== payload) nav.goToIndex(payload);
+        }
+        break;
+      }
+      case 'fullscreen':
+        this.closeOverlay();
+        this.win.setFullScreen(!this.win.isFullScreen());
+        break;
+      case 'page-tools':
+        if (active) this.openOverlay(name, { private: active.private });
+        break;
+      case 'export-page':
+        exportPage(this, payload);
+        break;
+      case 'notes': {
+        if (active?.private) return;
+        const note = active && (this.notes.get(active.url) || { url: active.url, title: active.title, text: '' });
+        this.openOverlay('notes', { note });
+        break;
+      }
+      case 'note-open': {
+        if (this.overlay?.kind !== 'notes') return;
+        const note = this.notes.get(payload);
+        if (!note) return;
+        const existing = this.tabs.find(tab => !tab.private && tab.url === note.url);
+        if (existing) this.selectTab(existing);
+        else if (!this.createTab(note.url)) return;
+        this.closeOverlay();
+        break;
+      }
+      case 'note-save': {
+        const panel = this.overlay;
+        if (panel?.kind !== 'notes' || typeof payload?.text !== 'string' || active?.private) return;
+        const note = payload.url === panel.note?.url ? panel.note : this.notes.get(payload.url);
+        if (!note?.url || !webUrl(note.url)) return;
+        this.notes.delete(note.url);
+        if (payload.text.trim()) this.notes.set(note.url, { ...note, text: payload.text.slice(0, 20000) });
+        this.scheduleSave();
+        this.closeOverlay();
+        break;
+      }
+      case 'split':
+        this.openOverlay('split', { private: !!active?.private });
+        break;
+      case 'pair-with':
+        this.pairWith(tabById(payload));
+        break;
+      case 'pair-end':
+        this.setPair(null);
+        this.closeOverlay();
+        break;
+      case 'pair-swap':
+        if (this.pair) {
+          this.pair.reverse();
+          this.layout();
+          this.update();
+          this.scheduleSave();
+          this.closeOverlay();
+        }
+        break;
+      case 'resize-pair':
+        if (!this.pair || !Number.isInteger(payload) || this.overlay) return;
+        this.preferences.ratio = options({ ratio: payload }).ratio;
+        this.layout();
+        this.scheduleSave();
+        break;
+      case 'pair-layout':
+        if (this.overlay?.kind !== 'split') return;
+        if (Number.isInteger(payload?.ratio)) this.preferences.ratio = options({ ratio: payload.ratio }).ratio;
+        this.preferences.stacked = payload?.stacked === true;
+        this.layout();
+        this.scheduleSave();
+        break;
       case 'palette':
       case 'overview':
         this.openOverlay(name, { private: !!active?.private });
@@ -951,7 +1149,7 @@ class Browser {
         if (!tab) return;
         this.openOverlay('menu', {
           tabId: tab.id, x: Number(payload.x) || 0, y: Number(payload.y) || 0,
-          groups: tabMenu(this.tabs.length > 1, tab.contents.isAudioMuted(), tab.pinned)
+          groups: tabMenu(this.tabs.length > 1, tab.contents.isAudioMuted(), tab.pinned, tab !== active && tab.private === active?.private)
         });
         break;
       }
@@ -977,7 +1175,15 @@ class Browser {
         if (active) {
           const delta = name === 'zoom-in' ? 0.1 : -0.1;
           const zoom = Math.min(3, Math.max(0.5, active.contents.getZoomFactor() + delta));
-          active.contents.setZoomFactor(name === 'zoom-reset' ? 1 : zoom);
+          const amount = name === 'zoom-reset' ? this.preferences.zoom : Math.round(zoom * 100);
+          active.contents.setZoomFactor(amount / 100);
+          if (!active.private) {
+            const host = new URL(active.url).hostname;
+            if (name === 'zoom-reset') this.siteZoom.delete(host);
+            else this.siteZoom.set(host, amount);
+            this.scheduleSave();
+          }
+          if (this.overlay?.kind === 'page-tools') this.sendOverlay();
         }
         break;
       case 'downloads':
@@ -992,7 +1198,7 @@ class Browser {
         const next = options(payload === null ? {} : { ...previous, ...payload });
         Object.assign(this.preferences, next);
         if (previous.zoom !== next.zoom) {
-          for (const tab of this.tabs) tab.contents.setZoomFactor(next.zoom / 100);
+          for (const tab of this.tabs) tab.contents.setZoomFactor(this.zoomFor(tab) / 100);
         }
         if (previous.compact !== next.compact || previous.rail !== next.rail) {
           clearTimeout(this.railTimer);
@@ -1072,6 +1278,13 @@ class Browser {
       'back': () => contents.navigationHistory.goBack(),
       'forward': () => contents.navigationHistory.goForward(),
       'reload': () => contents.reload(),
+      'page-tools': () => this.act('page-tools'),
+      'quote': () => {
+        if (tab.private) return;
+        const old = this.notes.get(tab.url)?.text || '';
+        const quote = params.selectionText.trim().slice(0, 10000);
+        this.openOverlay('notes', { note: { url: tab.url, title: tab.title, text: old + (old ? '\n\n' : '') + quote } });
+      },
       'reader': () => this.act('reader'),
       'find': () => this.act('find'),
       'print': () => this.act('print'),
@@ -1097,6 +1310,7 @@ class Browser {
         tab.pinned = !tab.pinned;
         this.sortPinned();
       },
+      'pair-with': () => this.pairWith(tab),
       'duplicate': () => this.createTab(tab.url, true, tab.private),
       'copy-tab-url': () => clipboard.writeText(tab.url),
       'move-left': () => this.reorder(tab, this.tabs[this.tabs.indexOf(tab) - 1], false),

@@ -21,6 +21,11 @@ document.addEventListener('pointermove', event => {
   document.body.style.setProperty('--light-y', event.clientY + 'px');
 });
 
+document.querySelector('.navigation').addEventListener('contextmenu', event => {
+  event.preventDefault();
+  if (model.active) act('timeline');
+});
+
 function createRow(id) {
   const row = document.createElement('div');
   row.className = 'tab-row';
@@ -115,6 +120,7 @@ function updateTabs(tabs, selected) {
     try { host = new URL(tab.url).hostname; } catch {}
     const title = tab.title || host || 'Страница';
     label.textContent = title;
+    row.classList.toggle('paired', !!model.pair?.includes(tab.id));
     row.classList.toggle('pinned', !!tab.pinned);
     row.classList.toggle('private-tab', tab.private);
     if (tab.private) label.prepend(icon('private'));
@@ -146,7 +152,42 @@ function updateTabs(tabs, selected) {
   if (active) indicator.style.transform = 'translateY(' + active.offsetTop + 'px)';
 }
 
+const grip = document.querySelector('#divider');
+let divider;
+let dragFrame;
+grip.onpointerdown = event => {
+  if (event.button === 0) grip.setPointerCapture(event.pointerId);
+};
+grip.onpointermove = event => {
+  if (!divider || !grip.hasPointerCapture(event.pointerId)) return;
+  const { area, stacked } = divider;
+  const offset = stacked ? event.clientY - area.y : event.clientX - area.x;
+  const size = stacked ? area.height : area.width;
+  cancelAnimationFrame(dragFrame);
+  dragFrame = requestAnimationFrame(() => act('resize-pair', Math.round((offset - 5) * 100 / (size - 10))));
+};
+grip.ondblclick = () => act('resize-pair', 50);
+grip.onkeydown = event => {
+  const change = { ArrowRight: 5, ArrowDown: 5, ArrowLeft: -5, ArrowUp: -5 }[event.key];
+  if (divider && change) {
+    event.preventDefault();
+    act('resize-pair', divider.ratio + change);
+  }
+};
+
 subscribe(data => {
+  if (data.type === 'divider') {
+    divider = data.divider;
+    grip.hidden = !divider;
+    if (divider) {
+      grip.classList.toggle('stacked', divider.stacked);
+      grip.setAttribute('aria-orientation', divider.stacked ? 'horizontal' : 'vertical');
+      grip.setAttribute('aria-valuenow', divider.ratio);
+      Object.assign(grip.style, { left: divider.x + 'px', top: divider.y + 'px',
+        width: divider.width + 'px', height: divider.height + 'px' });
+    }
+    return;
+  }
   if (data.type === 'transfers') {
     const download = document.querySelector('[data-action=downloads]');
     download.classList.toggle('transferring', !!data.count);

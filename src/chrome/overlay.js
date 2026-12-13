@@ -26,7 +26,7 @@ function position() {
     top = model.y + 2;
     if (left + width > innerWidth - gutter) left = model.x - width;
     if (top + height > innerHeight - gutter) top = model.y - height;
-  } else if (['settings', 'library', 'sets', 'reader', 'books', 'palette', 'overview'].includes(model.kind)) {
+  } else if (['settings', 'library', 'sets', 'reader', 'books', 'palette', 'overview', 'split', 'page-tools', 'notes', 'timeline'].includes(model.kind)) {
     top = (innerHeight - height) / 2;
   } else if (model.kind !== 'search') {
     left = model.x ?? 19;
@@ -361,6 +361,7 @@ function drawSearch() {
     content.append(node('p', 'private-hint', 'Приватная вкладка · Отдельные cookie до закрытия последней приватной вкладки. Скачанные файлы останутся на диске.'));
   }
   suggestions(input);
+  if (model.home && model.preferences.startPanel && !model.private) startPanel(input);
   input.focus({ preventScroll: true });
 }
 
@@ -395,6 +396,7 @@ const sections = [
   ['Основные', 'settings', [
     ['engine', 'Поисковая система', { duckduckgo: 'DuckDuckGo', google: 'Google', bing: 'Bing', yandex: 'Яндекс', youtube: 'YouTube', wiki: 'Википедия' }],
     ['restore', 'Восстанавливать вкладки при запуске'],
+    ['startPanel', 'Дата и быстрые действия на старте'],
     ['autoSearch', 'Показывать поиск в пустом окне'],
     ['zoom', 'Масштаб страниц', [50, 200, 5, '%']]
   ]],
@@ -612,6 +614,10 @@ document.addEventListener('keydown', event => {
 window.addEventListener('resize', position);
 
 subscribe(data => {
+  if (data.type === 'save-note') {
+    content.querySelector('.note-editor .primary')?.click();
+    return;
+  }
   if (data.type === 'notice') {
     const status = content.querySelector('.library-info span');
     if (status) status.textContent = data.message;
@@ -667,11 +673,15 @@ subscribe(data => {
   scheduleFrame(data.image);
   panel.dataset.kind = model.kind;
   if (changed) {
-    panel.className = 'glass floating ' + (['settings', 'downloads', 'library', 'sets', 'reader', 'books', 'palette', 'overview'].includes(model.kind) ? 'sheet' : model.kind);
+    panel.className = 'glass floating ' + (['settings', 'downloads', 'library', 'sets', 'reader', 'books', 'palette', 'overview', 'split', 'page-tools', 'notes', 'timeline'].includes(model.kind) ? 'sheet' : model.kind);
     panel.classList.toggle('incognito', model.private);
     panel.hidden = false;
     content.replaceChildren();
     document.body.classList.toggle('shade', model.kind !== 'menu' && Boolean(data.image));
+    if (model.kind === 'timeline') drawTimeline();
+    if (model.kind === 'split') drawSplit();
+    if (model.kind === 'page-tools') drawPageTools();
+    if (model.kind === 'notes') drawNotes();
     if (model.kind === 'palette') drawPalette();
     if (model.kind === 'overview') drawOverview();
     if (model.kind === 'reader') drawReader();

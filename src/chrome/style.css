@@ -616,3 +616,64 @@ body .rail.glass, body .glass-cutout {
 .visit small { margin-top: 3px; font-size: 11px; opacity: .8; }
 .tab-card input { position: absolute; right: 11px; top: 11px; width: 18px; height: 18px; accent-color: var(--mint); cursor: pointer; }
 .flags { display: flex; gap: 4px; position: absolute; right: 45px; top: 15px; color: var(--mint); pointer-events: none; }
+
+.tab-row.paired:not([aria-selected=true]) { outline: 1px solid var(--mint); outline-offset: -2px; }
+.address .icon:last-of-type { margin-right: 1px; }
+@media (max-width: 360px) {
+  .floating-address .address { padding-left: 6px; gap: 1px; }
+  .floating-address .address-icon { display: none; }
+  .address output { max-width: 42px; overflow: hidden; }
+}
+.workspace-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 7px; padding-block: 9px; }
+.workspace-button, .zoom-tools > button:not(.icon) {
+  display: flex; align-items: center; gap: 9px; padding: 11px; font-size: 13px;
+  border-radius: 13px; border: 1px solid #fff2; text-align: left;
+  background: linear-gradient(130deg,#ffffff13,#ffffff03),#07172540;
+  box-shadow: inset 0 1px #ffffff12;
+}
+.workspace-button:hover, .zoom-tools > button:hover { background-color: #ffffff21; }
+.workspace-button svg { color: var(--mint); }
+.zoom-tools { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.zoom-tools span { flex: 1; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+[data-kind=page-tools] .panel-content { max-height: calc(100vh - 26px); overflow: auto; }
+[data-kind=page-tools] .library-info { line-height: 1.5; }
+[data-kind=split] .sheet-row input { flex: 1; }
+[data-kind=split] .library-list { height: min(250px,calc(100vh - 325px)); }
+.floating[data-kind=notes] { width: min(845px, 94vw); border-radius: 23px; }
+.notebook { display: grid; grid-template-columns: minmax(0, 34%) minmax(0, 1fr); gap: 16px; }
+.note-list { height: min(385px,calc(100vh - 180px)); overflow: auto; scrollbar-width: thin; }
+.note-list button { width: 100%; }
+.note-editor { display: flex; flex-direction: column; min-height: 0; gap: 7px; padding: 11px; background: #04142160; border-radius: 17px; }
+.note-editor strong, .note-editor small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.note-editor small { color: #c9dcd9; font-size: 11px; }
+.note-editor textarea {
+  flex: 1; min-height: 60px; padding: 13px; resize: none; border-radius: 12px;
+  border: 1px solid #fff2; background: #07172666; color: white; font: 15px/1.6 system-ui;
+}
+.note-editor textarea:focus { outline: 1px solid var(--mint); }
+.note-editor .library-info small { margin-right: auto; }
+.note-editor .library-info .primary { background-color: #ffffff12; }
+.start-head { display: flex; padding: 11px 13px 15px; align-items: center; justify-content: space-between; }
+.start-head strong { font-size: 20px; letter-spacing: -.05em; }
+.start-head time { color: #e3ebe9; font-size: 13px; font-variant-numeric: tabular-nums; }
+.start-links { display: grid; grid-template-columns: repeat(4,1fr); gap: 7px; padding-top: 11px; }
+.start-links button { justify-content: center; border-radius: 15px; }
+[data-kind=page-tools] .workspace-grid button { padding: 9px; }
+[data-kind=page-tools] .workspace-grid button:only-child,
+[data-kind=page-tools] .workspace-grid button:last-child:nth-child(odd) { grid-column: 1/-1; justify-content: center; }
+#tab-scroll { overflow-x: hidden; }
+#tab-list { grid-template-columns: minmax(0,1fr); }
+.compact #tab-scroll { scrollbar-width: none; }
+.compact .tab-row { margin-inline: 1px; }
+.compact .tab-main { padding: 0; }
+#divider {
+  display: grid; place-items: center; position: absolute; z-index: 4; cursor: col-resize;
+  touch-action: none; -webkit-app-region: no-drag;
+}
+#divider::before {
+  content: ""; height: 50px; width: 4px; background: #e4fff49e; border-radius: 20px;
+  box-shadow: inset 0 1px #fff6, 0 2px 6px #0005;
+}
+#divider.stacked { cursor: row-resize; }
+#divider.stacked::before { width: 50px; height: 4px; }
+#divider:is(:hover,:focus-visible,:active)::before { background: var(--mint); box-shadow: 0 0 10px var(--mint); }
