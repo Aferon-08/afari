@@ -34,7 +34,7 @@ function resolveInput(input, engine) {
 }
 
 const defaults = {
-  compact: false, restore: true, engine: 'duckduckgo',
+  keepHistory: false, compact: false, restore: true, engine: 'duckduckgo',
   adaptive: true, transparent: true, motion: true, refraction: 16,
   blur: 7, tint: 53, zoom: 100, backgroundLinks: false,
   spellcheck: true, autoSearch: true, askDownload: true

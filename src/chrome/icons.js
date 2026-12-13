@@ -1,6 +1,10 @@
 'use strict';
 
 const paths = {
+  print: 'M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM17 11h1',
+  bookmark: 'M6 4Q6 3 7 3H17Q18 3 18 4V21L12 17L6 21Z',
+  history: 'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2',
+  mute: 'M3 9h4l5-5v16l-5-5H3zM16 9l6 6m0-6-6 6',
   new: 'M12 5v14M5 12h14',
   search: 'm20 20-4-4M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z',
   sidebar: 'M4 5h16v14H4zM10 5v14',
@@ -28,6 +32,25 @@ const paths = {
   enter: 'M20 5v9H5m4-4-4 4 4 4',
   lock: 'M6 10h12v10H6zM9 10V7a3 3 0 0 1 6 0v3M12 14v2'
 };
+
+// Use a local monogram so the start page never requests icons from saved sites.
+function favoriteTile(item, open) {
+  const tile = document.createElement('button');
+  tile.type = 'button';
+  tile.className = 'page-link tile';
+  tile.title = item.url;
+  const host = new URL(item.url).hostname.replace(/^www[.]/, '');
+  const badge = document.createElement('span');
+  badge.textContent = host[0].toUpperCase();
+  const hue = [...host].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) % 360, 0);
+  badge.style.setProperty('--hue', String(hue));
+  const title = document.createElement('strong');
+  title.textContent = item.title || host;
+  title.dir = 'auto';
+  tile.append(badge, title);
+  tile.onclick = open;
+  return tile;
+}
 
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

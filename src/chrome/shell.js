@@ -115,6 +115,8 @@ function updateTabs(tabs, selected) {
     try { host = new URL(tab.url).hostname; } catch {}
     const title = tab.title || host || 'Страница';
     label.textContent = title;
+    if (tab.muted) label.prepend(icon('mute'));
+    row.classList.toggle('muted', tab.muted);
     row.title = title;
     row.setAttribute('aria-label', title);
     row.setAttribute('aria-selected', String(tab.id === selected));
@@ -141,6 +143,10 @@ function updateTabs(tabs, selected) {
 }
 
 subscribe(data => {
+  if (data.type === 'panel') {
+    document.body.classList.toggle('panel-open', data.visible);
+    return;
+  }
   if (data.type === 'ambient') {
     document.body.style.setProperty('--ambient', data.image ? 'url("' + data.image + '")' : 'none');
     return;
@@ -160,7 +166,9 @@ subscribe(data => {
   document.querySelector('[data-action=forward]').disabled = !model.forward;
   document.querySelector('[data-action=reload]').disabled = !model.active;
   document.querySelector('#tab-count').textContent = model.tabs.length;
-  document.querySelector('#empty').hidden = Boolean(model.active);
+  const favorites = document.querySelector('#favorites');
+  favorites.replaceChildren(...model.favorites.map(item => favoriteTile(item, () => act('favorite', item.url))));
+  document.querySelector('#empty').hidden = Boolean(model.active || model.favorites.length);
   document.querySelector('#error').hidden = !model.error;
   document.querySelector('#error-description').textContent = model.error || '';
   applyIcons();

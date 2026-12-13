@@ -7,6 +7,8 @@ const { options, webUrl, searchUrl, resolveInput, restoreProfile } = require('./
 const { pageMenu, tabMenu } = require('./menus.cjs');
 const { readFavicon } = require('./favicon.cjs');
 
+const { Library } = require('./library.cjs');
+
 const smoke = !app.isPackaged && process.argv.includes('--afari-smoke');
 if (smoke && process.env.AFARI_TEST_PROFILE) app.setPath('userData', process.env.AFARI_TEST_PROFILE);
 app.enableSandbox();
@@ -43,6 +45,7 @@ class Browser {
       if (error.code !== 'ENOENT') console.error('Unable to read Afari state:', error.message);
     }
     this.preferences = restoreProfile(saved);
+    this.library = new Library(saved?.library);
     this.railWidth = this.preferences.compact ? 66 : 248;
     this.webSession = session.fromPartition('persist:afari-sites');
     this.webSession.setSpellCheckerEnabled(this.preferences.spellcheck);
@@ -136,12 +139,13 @@ class Browser {
     if (this.closed) return;
     const active = this.active;
     const nav = active?.contents.navigationHistory;
-    this.send(this.location, { type: 'location', active: active?.id, url: active?.url || '',
+    this.send(this.location, { type: 'location', active: active?.id, bookmarked: this.library.saved(active?.url), url: active?.url || '',
       preferences: options(this.preferences), error: Boolean(active?.error) });
     this.send(this.chrome, {
       type: 'state', preferences: options(this.preferences),
-      tabs: this.tabs.map(({ id, url, title, icon, loading }) => ({ id, url, title, icon, loading })),
+      tabs: this.tabs.map(({ id, url, title, icon, loading, contents }) => ({ id, url, title, icon, loading, muted: contents.isAudioMuted() })),
       active: active?.id,
+      favorites: active ? [] : this.library.bookmarks.slice(0, 6),
       back: nav?.canGoBack(),
       forward: nav?.canGoForward(),
       error: active?.error,
@@ -198,7 +202,11 @@ class Browser {
     };
     const didNavigate = (_event, newUrl) => {
       const safe = webUrl(newUrl);
-      if (safe) tab.url = safe;
+      if (safe) {
+        this.stopFind(tab);
+        tab.url = safe;
+        if (this.preferences.keepHistory) this.library.remember('history', tab);
+      }
       if (!tab.zoomApplied) {
         contents.setZoomFactor(this.preferences.zoom / 100);
         tab.zoomApplied = true;
@@ -230,6 +238,10 @@ class Browser {
     });
     contents.on('page-title-updated', (_event, title) => {
       tab.title = title.slice(0, 512);
+      if (this.preferences.keepHistory) {
+        const item = this.library.history.find(item => item.url === tab.url);
+        if (item && tab.title) item.title = tab.title;
+      }
       change();
     });
     contents.on('page-favicon-updated', async (_event, icons) => {
@@ -266,6 +278,11 @@ class Browser {
     contents.on('before-input-event', (event, input) => {
       if (tab === this.active) this.shortcut(event, input);
     });
+    contents.on('found-in-page', (_event, result) => {
+      if (this.findTab === tab && result.requestId === this.findRequest) {
+        this.send(this.location, { type: 'matches', count: result.matches, current: result.activeMatchOrdinal });
+      }
+    });
     contents.on('context-menu', (_event, params) => {
       if (tab !== this.active) return;
       this.openOverlay('menu', {
@@ -297,6 +314,7 @@ class Browser {
     if (!tab || tab === this.active) return;
     this.stopFrames();
     if (this.active) this.win.contentView.removeChildView(this.active.view);
+    this.stopFind(this.active);
     this.active = tab;
     if (this.overlay) this.startFrames();
     this.lastAmbient = '';
@@ -315,6 +333,8 @@ class Browser {
   closeTab(tab, showSearch = true) {
     const index = this.tabs.indexOf(tab);
     if (index < 0) return;
+    this.stopFind(tab);
+    this.library.remember('recent', tab);
     if (tab === this.active) {
       this.stopFrames();
       this.win.contentView.removeChildView(tab.view);
@@ -343,6 +363,14 @@ class Browser {
     this.scheduleSave();
   }
 
+  stopFind(tab) {
+    if (!tab || this.findTab !== tab) return;
+    this.findTab = null;
+    this.findRequest = null;
+    if (!tab.contents.isDestroyed()) tab.contents.stopFindInPage('clearSelection');
+    this.send(this.location, { type: 'find-end' });
+  }
+
   focusPage() {
     if (!this.overlay && this.armed && !this.closed) {
       if (this.active && !this.active.error) this.active.contents.focus();
@@ -352,10 +380,12 @@ class Browser {
 
   openOverlay(kind, details = {}) {
     if (this.closed) return;
+    this.stopFind(this.active);
     const revision = ++this.overlayRevision;
     clearTimeout(this.pendingClose);
     this.stopFrames();
     this.overlay = { kind, revision, ...details };
+    this.send(this.chrome, { type: 'panel', visible: true });
     this.lastBackdrop = null;
     if (!this.active || this.active.error) this.showOverlay();
     else {
@@ -383,6 +413,7 @@ class Browser {
     this.overlay = null;
     this.stopFrames();
     this.send(this.popup, { type: 'close' });
+    this.send(this.chrome, { type: 'panel', visible: false });
     this.pendingClose = setTimeout(() => {
       if (!this.overlay) {
         this.layer.setVisible(false);
@@ -400,6 +431,11 @@ class Browser {
     const { kind, revision, x, y, groups } = this.overlay;
     this.send(this.popup, {
       type: 'overlay', home: !this.active, kind, revision, x, y, groups,
+      section: this.overlay.section,
+      library: ['search', 'library'].includes(kind) ? {
+        bookmarks: this.library.bookmarks, history: this.library.history, recent: this.library.recent,
+        tabs: this.tabs.map(({ id, title, url }) => ({ id, title, url }))
+      } : undefined,
       frame: this.frame, image: this.validBackdrop(),
       preferences: options(this.preferences),
       downloads: this.downloads.map(({ id, name, state, received, total }) => ({ id, name, state, received, total }))
@@ -500,7 +536,7 @@ class Browser {
 
   async captureAmbient() {
     const tab = this.active;
-    if (!this.preferences.adaptive || this.win.isMinimized() || this.ambientBusy || !tab || tab.error || tab.contents.isDestroyed()) return;
+    if (this.closed || this.win.isDestroyed() || !this.preferences.adaptive || this.win.isMinimized() || this.ambientBusy || !tab || tab.error || tab.contents.isDestroyed()) return;
     this.ambientBusy = true;
     try {
       const shot = await tab.contents.capturePage();
@@ -527,6 +563,7 @@ class Browser {
     const { restore } = this.preferences;
     const contents = {
       ...options(this.preferences),
+      library: this.library,
       active: restore ? this.active?.url : null,
       activeIndex: restore ? this.tabs.indexOf(this.active) : -1,
       tabs: restore ? this.tabs.map(({ url }) => ({ url })) : []
@@ -578,12 +615,14 @@ class Browser {
 
   shortcut(event, input) {
     if (input.type !== 'keyDown') return;
-    const key = input.key.toLowerCase();
+    const key = /^Key[A-Z]$/.test(input.code) ? input.code.slice(3).toLowerCase() : input.key.toLowerCase();
     let action;
-    if (this.overlay && key === 'escape') action = 'dismiss';
+    if (this.findTab && key === 'escape') action = 'find-end';
+    else if (this.overlay && key === 'escape') action = 'dismiss';
     else if (input.control && !input.alt) {
       action = {
-        t: 'new', w: 'close-active', l: 'address-focus', r: 'reload', j: 'downloads',
+        t: input.shift ? 'reopen' : 'new', d: 'bookmark', h: 'history', f: 'find',
+        b: 'bookmarks', p: 'print', m: 'mute', w: 'close-active', l: 'address-focus', r: 'reload', j: 'downloads',
         '=': 'zoom-in', '+': 'zoom-in', '-': 'zoom-out', '0': 'zoom-reset',
         tab: input.shift ? 'previous-tab' : 'next-tab'
       }[key];
@@ -610,6 +649,89 @@ class Browser {
           ? { x: left, y: top, width: right - left, height: bottom - top } : null;
         break;
       }
+      case 'print':
+        if (active && !active.error) {
+          this.closeOverlay();
+          active.contents.print({ silent: false });
+        }
+        break;
+      case 'mute':
+        if (active) {
+          active.contents.setAudioMuted(!active.contents.isAudioMuted());
+          this.update();
+        }
+        break;
+      case 'find':
+        if (!active || active.error) return;
+        this.closeOverlay();
+        clearTimeout(this.pendingClose);
+        this.layer.setVisible(false);
+        this.findTab = active;
+        this.location.focus();
+        this.send(this.location, { type: 'find' });
+        break;
+      case 'find-query':
+        if (!active || active !== this.findTab || typeof payload?.text !== 'string') return;
+        if (!payload.text) {
+          active.contents.stopFindInPage('clearSelection');
+          this.findRequest = null;
+        } else {
+          this.findRequest = active.contents.findInPage(payload.text.slice(0, 1024), {
+            forward: !payload.back, findNext: !payload.repeat
+          });
+        }
+        break;
+      case 'find-end':
+        this.stopFind(active);
+        this.focusPage();
+        break;
+      case 'favorite':
+        if (!active && this.library.saved(payload)) this.createTab(payload);
+        break;
+      case 'bookmark':
+        if (!active || active.error) return;
+        this.library.toggle(active);
+        this.update();
+        this.scheduleSave();
+        if (this.overlay) this.sendOverlay();
+        break;
+      case 'bookmarks':
+      case 'history':
+      case 'recent':
+        this.openOverlay('library', { section: name });
+        break;
+      case 'reopen': {
+        const item = this.library.recent[0];
+        if (item && this.createTab(item.url)) {
+          this.library.recent.shift();
+          this.closeOverlay();
+        }
+        break;
+      }
+      case 'library-open':
+      case 'library-remove':
+      case 'library-clear': {
+        if (!['library', 'search'].includes(this.overlay?.kind)) return;
+        const list = payload?.list;
+        if (list === 'tabs' && name === 'library-open') {
+          this.selectTab(tabById(payload.id));
+          this.closeOverlay();
+          break;
+        }
+        if (!['history', 'recent', 'bookmarks'].includes(list)) return;
+        if (name === 'library-clear' && list !== 'bookmarks') this.library[list] = [];
+        else if (name === 'library-remove') this.library.remove(list, payload.url);
+        else if (name === 'library-open' && this.library[list].some(item => item.url === payload.url)) {
+          if (!this.createTab(payload.url)) return;
+          if (list === 'recent') this.library.remove(list, payload.url);
+          this.closeOverlay();
+          break;
+        }
+        this.update();
+        this.scheduleSave();
+        this.sendOverlay();
+        break;
+      }
       case 'new':
         this.openOverlay('search');
         break;
@@ -631,6 +753,7 @@ class Browser {
         break;
       }
       case 'address-focus':
+        this.stopFind(active);
         this.closeOverlay();
         this.layer.setVisible(false);
         this.location.focus();
@@ -668,7 +791,7 @@ class Browser {
         if (!tab) return;
         this.openOverlay('menu', {
           tabId: tab.id, x: Number(payload.x) || 0, y: Number(payload.y) || 0,
-          groups: tabMenu(this.tabs.length > 1)
+          groups: tabMenu(this.tabs.length > 1, tab.contents.isAudioMuted())
         });
         break;
       }
@@ -701,7 +824,7 @@ class Browser {
         this.openOverlay(name, { x: payload?.x, y: payload?.y });
         break;
       case 'settings':
-        this.openOverlay(name);
+        this.openOverlay(name, { section: payload === 'data' ? 'data' : undefined });
         break;
       case 'preferences': {
         if (this.overlay?.kind !== 'settings') return;
@@ -764,6 +887,8 @@ class Browser {
       'back': () => contents.navigationHistory.goBack(),
       'forward': () => contents.navigationHistory.goForward(),
       'reload': () => contents.reload(),
+      'find': () => this.act('find'),
+      'print': () => this.act('print'),
       'copy-page': () => clipboard.writeText(tab.url),
       'save-page': () => contents.downloadURL(tab.url),
       'open-link': () => this.createTab(params.linkURL, !this.preferences.backgroundLinks),
@@ -778,6 +903,10 @@ class Browser {
       'copy': () => contents.copy(),
       'paste': () => contents.paste(),
       'select-all': () => contents.selectAll(),
+      'mute': () => {
+        contents.setAudioMuted(!contents.isAudioMuted());
+        this.update();
+      },
       'duplicate': () => this.createTab(tab.url),
       'copy-tab-url': () => clipboard.writeText(tab.url),
       'move-left': () => this.reorder(tab, this.tabs[this.tabs.indexOf(tab) - 1], false),

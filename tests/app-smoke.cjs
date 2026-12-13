@@ -46,6 +46,9 @@ module.exports = async function smoke(browser) {
     assert.equal(browser.preferences.compact, true);
     assert.equal(browser.preferences.engine, 'bing');
     assert.equal(browser.preferences.blur, 11);
+    assert(browser.library.saved(base + '/cool'));
+    assert.equal(browser.library.recent.length, 0);
+    assert(browser.library.history.some(item => item.url === base + '/history-test'));
     assert.equal(await chrome('document.querySelectorAll(".tab-row").length'), 2);
     console.log('PASS profile and tab order restored in a fresh Electron process');
     browser.win.close();
@@ -167,7 +170,7 @@ module.exports = async function smoke(browser) {
   assert.equal(searched, 'северное сияние');
   input(browser.active.contents, 'W', ['control']);
   await until('close with shortcut', () => browser.active === cool);
-  assert(await browser.location.executeJavaScript('!document.querySelector("button")'));
+  assert(await browser.location.executeJavaScript('!document.querySelector("[data-action=hide-address]")'));
   assert(browser.bar.getVisible());
   input(cool.contents, 'L', ['control']);
   await until('focus address from page', () => browser.location.executeJavaScript('document.activeElement.id === "address"'));
@@ -192,7 +195,7 @@ module.exports = async function smoke(browser) {
   })()`);
   await until('tab drag reorders', () => browser.tabs[0] === cool && browser.tabs[1] === warm);
   await chrome(`document.querySelector('.tab-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 94, clientY: 117 }))`);
-  await until('tab menu', () => browser.overlay?.groups[0][0].id === 'duplicate');
+  await until('tab menu', () => browser.overlay?.groups[0].some(item => item.id === 'duplicate'));
   await dismiss();
   await chrome('document.querySelector("[data-action=compact]").click()');
   await until('compacted viewport aligned', () => browser.frame.x === 66);
@@ -204,6 +207,46 @@ module.exports = async function smoke(browser) {
   assert(await cool.contents.executeJavaScript('window.scrollY > 0'));
   console.log('PASS tab drag, tab menu, compact mode, rapid switching, resize, scroll');
 
+  const location = script => browser.location.executeJavaScript(script);
+  assert.equal(browser.library.history.length, 0);
+  input(cool.contents, 'D', ['control']);
+  await until('bookmark indicator', () => location('mark.getAttribute("aria-pressed") === "true"'));
+  input(cool.contents, 'B', ['control']);
+  await until('bookmark list', () => overlay('document.querySelector(".library-list strong")?.textContent === "Cool glass"'));
+  if (process.env.AFARI_TEST_ARTIFACTS) {
+    await delay(350);
+    const shot = await browser.popup.capturePage();
+    fs.writeFileSync(path.join(process.env.AFARI_TEST_ARTIFACTS, 'library.png'), shot.toPNG());
+  }
+  await dismiss();
+  input(cool.contents, 'F', ['control']);
+  await until('find focused', () => location('document.activeElement.id === "find"'));
+  await browser.location.insertText('Selected');
+  await until('find count', () => location('document.querySelector("output").textContent === "1 / 1"'));
+  await location('document.querySelector("#find").select()');
+  await browser.location.insertText('e');
+  await until('multiple matches', () => location('Number(document.querySelector("output").textContent.split("/")[1]) > 1'));
+  const firstMatch = await location('matches.textContent');
+  input(browser.location, 'Enter');
+  await until('next match', () => location('matches.textContent').then(text => text !== firstMatch));
+  input(browser.location, 'Enter', ['shift']);
+  await until('previous match', () => location('matches.textContent').then(text => text === firstMatch));
+  input(browser.location, 'Escape');
+  await until('find closed', () => location('!address.hidden'));
+  input(cool.contents, 'M', ['control']);
+  await until('mute active tab', () => cool.contents.isAudioMuted());
+  browser.act('mute');
+  input(cool.contents, 'T', ['control']);
+  await until('quick search', () => overlay('document.activeElement.id === "query"'));
+  assert(await overlay('Boolean(document.querySelector(".suggestions .tile"))'));
+  await browser.popup.insertText('Warm glass');
+  await until('switch suggestion', () => overlay('document.querySelector(".page-link strong")?.textContent === "Warm glass"'));
+  input(browser.popup, 'Down');
+  input(browser.popup, 'Enter');
+  await until('existing tab selected', () => browser.active === warm && !browser.layer.getVisible());
+  browser.selectTab(cool);
+  assert.equal(browser.tabs.length, 2);
+  console.log('PASS bookmark, live page find, mute and quick tab switch');
   await chrome('document.querySelector("[data-action=settings]").click()');
   await until('settings sheet', () => overlay('Boolean(document.querySelector("select"))'));
   await overlay(`const engine=document.querySelector('select');engine.value='bing';engine.dispatchEvent(new Event('input'));`);
@@ -211,6 +254,8 @@ module.exports = async function smoke(browser) {
     const slider = document.querySelector('[data-pref=blur]');
     slider.value = 11;
     slider.dispatchEvent(new Event('input'));`);
+  await overlay('document.querySelector("[data-pref=keepHistory]").click()');
+  await until('history enabled', () => browser.preferences.keepHistory);
   await until('blur applied', () => browser.preferences.blur === 11);
   await until('changed settings', () => browser.preferences.engine === 'bing');
   await dismiss();
@@ -239,13 +284,30 @@ module.exports = async function smoke(browser) {
     }
   }
 
+  const extra = browser.createTab(base + '/history-test');
+  await until('record navigation', () => browser.library.history[0]?.url === extra.url);
+  browser.act('history');
+  await until('history listing', () => overlay('document.querySelector(".library-list .page-link")?.title.endsWith("/history-test")'));
+  await overlay('document.querySelector(".library-info button:last-child").click()');
+  assert(browser.library.history.length);
+  await overlay('document.querySelector(".library-info button:last-child").click()');
+  await until('history cleared', () => !browser.library.history.length);
+  await dismiss();
+  browser.closeTab(extra);
+  input(browser.active.contents, 'T', ['control', 'shift']);
+  await until('reopened closed page', () => browser.active.url === extra.url && browser.active !== extra);
+  await until('reopened navigation recorded', () => browser.library.history[0]?.url === extra.url);
+  browser.closeTab(browser.active);
   browser.closeTab(warm);
   browser.closeTab(cool);
   await until('last tab automatically opens focused search', () => browser.overlay?.kind === 'search' &&
     overlay('document.activeElement?.id === "query"'));
   await dismiss();
   assert(await homeGlass());
-  const coolRestored = browser.createTab(base + '/cool');
+  await until('home bookmark tile', () => chrome('Boolean(document.querySelector("#favorites .tile")?.offsetWidth)'));
+  await chrome('document.querySelector("#favorites .tile").click()');
+  await until('favorite opened', () => browser.active?.url === base + '/cool');
+  const coolRestored = browser.active;
   browser.createTab(base + '/warm', false);
   await until('final state ready to save', () => coolRestored.title === 'Cool glass');
   console.log('PASS settings, downloads panel, closing last tab, preparing session for restart');

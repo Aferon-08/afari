@@ -5,6 +5,7 @@ const content = document.querySelector('.panel-content');
 const scrim = document.querySelector('.scrim');
 let hideTimer;
 let lastRegion;
+let refreshLibrary;
 
 function node(tag, className = '', text = '') {
   const el = document.createElement(tag);
@@ -25,7 +26,7 @@ function position() {
     top = model.y + 2;
     if (left + width > innerWidth - gutter) left = model.x - width;
     if (top + height > innerHeight - gutter) top = model.y - height;
-  } else if (model.kind === 'settings') {
+  } else if (['settings', 'library'].includes(model.kind)) {
     top = (innerHeight - height) / 2;
   } else if (model.kind !== 'search') {
     left = model.x ?? 19;
@@ -45,6 +46,159 @@ function position() {
     ? Math.max(0, Math.min(width, model.x - left)) + 'px ' + Math.max(0, Math.min(height, model.y - top)) + 'px'
     : '50% 50%';
   scheduleFrame();
+}
+
+const sectionsByList = {
+  bookmarks: ['Закладки', 'bookmark', 'Добавьте страницу в закладки с помощью Ctrl+D'],
+  history: ['История', 'history', 'Здесь появятся посещённые страницы'],
+  recent: ['Закрытые', 'undo', 'Ctrl+Shift+T откроет последнюю закрытую вкладку'],
+  tabs: ['Вкладки', 'tabs']
+};
+
+function matchesQuery(item, text) {
+  return (item.title + ' ' + item.url).toLowerCase().includes(text.trim().toLowerCase());
+}
+
+function pageRow(item, list, removable) {
+  const row = node('div', 'page-row');
+  const open = node('button', 'page-link');
+  open.type = 'button';
+  open.title = item.url;
+  const details = node('span');
+  const host = new URL(item.url).host;
+  const title = node('strong', '', item.title || host);
+  title.dir = 'auto';
+  details.append(title, node('small', '', item.url));
+  open.append(icon(sectionsByList[list][1]), details);
+  const target = { list, url: item.url, id: item.id };
+  open.onclick = () => act('library-open', target);
+  row.append(open);
+  if (removable) {
+    if (list !== 'bookmarks') {
+      const date = new Date(item.time);
+      const time = node('time', '', date.toLocaleString('ru', {
+        day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'
+      }));
+      row.append(time);
+    }
+    const remove = button('Удалить из списка · ' + (item.title || host), 'close');
+    remove.onclick = () => act('library-remove', target);
+    row.append(remove);
+  } else open.append(node('small', '', sectionsByList[list][0]));
+  return row;
+}
+
+function drawLibrary() {
+  const header = sheetHeader('Библиотека');
+  const nav = node('nav', 'library-tabs');
+  const filter = node('input', 'library-query');
+  filter.placeholder = 'Поиск по названию или адресу';
+  filter.setAttribute('aria-label', filter.placeholder);
+  const list = node('div', 'library-list');
+  const footer = node('footer', 'library-info');
+  content.append(header, nav, filter, list, footer);
+  let current = model.section;
+  for (const key of ['bookmarks', 'history', 'recent']) {
+    const tab = node('button');
+    tab.dataset.list = key;
+    tab.append(icon(sectionsByList[key][1]), sectionsByList[key][0]);
+    tab.onclick = () => {
+      current = key;
+      filter.value = '';
+      render();
+      filter.focus();
+    };
+    nav.append(tab);
+  }
+  function render() {
+    for (const tab of nav.children) tab.setAttribute('aria-pressed', String(tab.dataset.list === current));
+    const items = model.library[current].filter(item => matchesQuery(item, filter.value));
+    const off = current === 'history' && !model.preferences.keepHistory;
+    list.replaceChildren(...items.map(item => pageRow(item, current, true)));
+    if (!items.length) {
+      const empty = node('div', 'library-empty');
+      empty.append(icon(sectionsByList[current][1]), filter.value ? 'Ничего не найдено' :
+        off ? 'Запись истории выключена' : sectionsByList[current][2]);
+      list.append(empty);
+    }
+    footer.replaceChildren(node('span', '', current === 'recent' ? 'До выхода из Afari' :
+      current === 'history' ? (off ? 'Запись выключена' : 'До 500 адресов на устройстве') :
+      'Сохранено · ' + model.library.bookmarks.length));
+    if (current === 'history') {
+      const settings = node('button', '', 'Настроить');
+      settings.onclick = () => act('settings', 'data');
+      footer.append(settings);
+    }
+    if (current !== 'bookmarks' && model.library[current].length && !filter.value) {
+      const clear = node('button', '', 'Очистить');
+      clear.onclick = () => {
+        if (clear.dataset.confirm) act('library-clear', { list: current });
+        else {
+          clear.dataset.confirm = 'true';
+          clear.textContent = 'Удалить всё?';
+        }
+      };
+      footer.append(clear);
+    }
+    position();
+  }
+  filter.oninput = render;
+  filter.onkeydown = event => {
+    if (event.key === 'Enter') list.querySelector('.page-link')?.click();
+    if (event.key === 'ArrowDown') list.querySelector('.page-link')?.focus();
+  };
+  refreshLibrary = render;
+  render();
+  filter.focus();
+}
+
+function suggestions(input) {
+  const results = node('div', 'suggestions');
+  content.append(results);
+  let index = -1;
+  function refresh() {
+    index = -1;
+    results.replaceChildren();
+    const seen = new Set();
+    const quick = !input.value.trim();
+    results.classList.toggle('tiles', quick);
+    if (quick) {
+      for (const item of model.library.bookmarks.slice(0, 6)) {
+        results.append(favoriteTile(item, () => act('library-open', { list: 'bookmarks', url: item.url })));
+      }
+      position();
+      return;
+    }
+    const lists = ['tabs', 'bookmarks', 'history', 'recent'];
+    for (const list of lists) {
+      for (const item of model.library[list]) {
+        if (seen.has(item.url) || !matchesQuery(item, input.value)) continue;
+        seen.add(item.url);
+        results.append(pageRow(item, list, false));
+        if (seen.size === 5) break;
+      }
+      if (seen.size === 5) break;
+    }
+    position();
+  }
+  input.oninput = refresh;
+  refreshLibrary = refresh;
+  input.onkeydown = event => {
+    const links = [...results.querySelectorAll('.page-link')];
+    if (!links.length || event.isComposing) return;
+    if (event.key === 'Enter' && index >= 0) {
+      event.preventDefault();
+      links[index].click();
+    }
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    index = (index + step + links.length + 1) % (links.length + 1);
+    if (index === links.length) index = -1;
+    links.forEach((link, i) => link.classList.toggle('chosen', index === i));
+    links[index]?.scrollIntoView({ block: 'nearest' });
+  };
+  refresh();
 }
 
 function drawSearch() {
@@ -67,6 +221,7 @@ function drawSearch() {
     act('submit', input.value);
   });
   content.append(form);
+  suggestions(input);
   input.focus({ preventScroll: true });
 }
 
@@ -117,6 +272,7 @@ const sections = [
     ['backgroundLinks', 'Открывать ссылки из меню в фоне']
   ]],
   ['Данные', 'lock', [
+    ['keepHistory', 'Сохранять историю на устройстве'],
     ['askDownload', 'Спрашивать, куда сохранять файлы'],
     ['spellcheck', 'Проверять орфографию на сайтах']
   ]]
@@ -149,8 +305,9 @@ function drawSettings() {
       for (const other of tabs.children) other.setAttribute('aria-pressed', String(other === category));
       position();
     };
-    page.hidden = index !== 0;
-    category.setAttribute('aria-pressed', String(index === 0));
+    const initial = model.section === 'data' ? glyph === 'lock' : index === 0;
+    page.hidden = !initial;
+    category.setAttribute('aria-pressed', String(initial));
     for (const [key, label, spec] of fields) {
       const row = node('label', 'sheet-row', label);
       const slider = Array.isArray(spec);
@@ -184,7 +341,7 @@ function drawSettings() {
     }
   });
   syncSettings();
-  tabs.firstChild.focus({ preventScroll: true });
+  tabs.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
 }
 
 function syncSettings() {
@@ -299,6 +456,7 @@ subscribe(data => {
     hideTimer = setTimeout(() => {
       panel.hidden = true;
       content.replaceChildren();
+      refreshLibrary = null;
       model = null;
     }, 165);
     return;
@@ -309,6 +467,7 @@ subscribe(data => {
   const downloadChanged = model?.kind === 'downloads' && JSON.stringify(model.downloads) !== JSON.stringify(data.downloads);
   model = data;
   if (changed) {
+    refreshLibrary = null;
     pointer = { x: 0, y: 0 };
     pendingFrame = null;
     bitmap.clearRect(0, 0, texture.width, texture.height);
@@ -317,10 +476,11 @@ subscribe(data => {
   scheduleFrame(data.image);
   panel.dataset.kind = model.kind;
   if (changed) {
-    panel.className = 'glass floating ' + (model.kind === 'settings' || model.kind === 'downloads' ? 'sheet' : model.kind);
+    panel.className = 'glass floating ' + (['settings', 'downloads', 'library'].includes(model.kind) ? 'sheet' : model.kind);
     panel.hidden = false;
     content.replaceChildren();
     document.body.classList.toggle('shade', model.kind !== 'menu' && Boolean(data.image));
+    if (model.kind === 'library') drawLibrary();
     if (model.kind === 'search') drawSearch();
     if (model.kind === 'menu') drawMenu();
     if (model.kind === 'settings') drawSettings();
@@ -333,6 +493,7 @@ subscribe(data => {
       if (model?.revision === data.revision) panel.classList.add('is-open');
     });
   } else {
+    refreshLibrary?.();
     if (downloadChanged) drawDownloads();
     position();
   }

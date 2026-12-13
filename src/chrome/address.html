@@ -11,10 +11,10 @@
   <script defer src="address.js"></script>
 </head>
 <body class="floating-address">
-    <form id="panel" class="address glass" role="search">
+    <div id="panel" class="address glass">
       <div class="glass-cutout" aria-hidden="true"><canvas id="glass-source"></canvas></div>
       <span class="address-icon" data-icon="search"></span>
-      <input id="address" type="text" aria-label="Адрес или поиск" placeholder="Поиск или адрес" spellcheck="false" autocomplete="off">
-    </form>
+      <form role="search"><input id="address" type="text" aria-label="Адрес или поиск" placeholder="Поиск или адрес" spellcheck="false" autocomplete="off"></form>
+    </div>
 </body>
 </html>

@@ -39,14 +39,17 @@ function pageMenu(params, navigation) {
       item('reload', 'Обновить страницу', 'reload', 'Ctrl+R')
     ], [
       item('copy-page', 'Копировать адрес страницы', 'link'),
+      item('find', 'Найти на странице', 'search', 'Ctrl+F'),
+      item('print', 'Печать', 'print', 'Ctrl+P'),
       item('save-page', 'Загрузить страницу', 'download')
     ]);
   }
   return groups;
 }
 
-function tabMenu(canCloseOthers) {
+function tabMenu(canCloseOthers, muted) {
   return [[
+    item('mute', muted ? 'Включить звук' : 'Выключить звук', 'mute', 'Ctrl+M'),
     item('duplicate', 'Дублировать вкладку', 'copy'),
     item('copy-tab-url', 'Копировать адрес вкладки', 'link')
   ], [

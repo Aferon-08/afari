@@ -6,6 +6,50 @@ const addressIcon = document.querySelector('.address-icon');
 let url = '';
 let active;
 applyIcons();
+const mark = button('Добавить закладку · Ctrl+D', 'bookmark');
+mark.id = 'bookmark';
+mark.hidden = true;
+mark.onclick = () => act('bookmark');
+const find = document.createElement('input');
+find.id = 'find';
+find.autocomplete = 'off';
+find.maxLength = 1024;
+find.placeholder = 'Найти на странице';
+find.setAttribute('aria-label', find.placeholder);
+const matches = document.createElement('output');
+matches.setAttribute('aria-live', 'polite');
+const prev = button('Предыдущее · Shift+Enter', 'up');
+const next = button('Следующее · Enter', 'down');
+const done = button('Закрыть поиск · Esc', 'close');
+const tools = [find, matches, prev, next, done];
+for (const el of tools) el.hidden = true;
+panel.append(mark, ...tools);
+function findMode(on) {
+  for (const el of tools) el.hidden = !on;
+  address.hidden = on;
+  mark.hidden = on || !active;
+  if (on) {
+    find.focus();
+    find.select();
+  } else {
+    find.value = matches.textContent = '';
+  }
+}
+function query(repeat, back = false) {
+  if (!find.value) matches.textContent = '';
+  act('find-query', { text: find.value, repeat, back });
+}
+find.oninput = () => query(false);
+find.onkeydown = event => {
+  if (event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    query(true, event.shiftKey);
+  }
+};
+prev.onclick = () => query(true, true);
+next.onclick = () => query(true);
+done.onclick = () => act('find-end');
+
 panel.addEventListener('pointermove', event => {
   if (!model?.preferences.motion || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   pointer.x = (event.clientX - panel.clientWidth / 2) * .16;
@@ -21,8 +65,9 @@ panel.addEventListener('pointerleave', () => {
   scheduleFrame();
 });
 
-document.querySelector('.address').addEventListener('submit', event => {
+panel.querySelector('form').addEventListener('submit', event => {
   event.preventDefault();
+  if (address.hidden) return;
   if (address.value.trim()) act('address', address.value);
   address.blur();
 });
@@ -36,6 +81,12 @@ address.addEventListener('keydown', event => {
 });
 
 subscribe(data => {
+  if (data.type === 'find') return findMode(true);
+  if (data.type === 'find-end') return findMode(false);
+  if (data.type === 'matches') {
+    matches.textContent = data.count ? data.current + ' / ' + data.count : 'Не найдено';
+    return;
+  }
   if (data.type === 'address-focus') {
     address.focus({ preventScroll: true });
     address.select();
@@ -56,6 +107,11 @@ subscribe(data => {
   url = data.url;
   if (active !== data.active || document.activeElement !== address) address.value = url;
   active = data.active;
+  mark.hidden = !active || address.hidden;
+  mark.disabled = data.error;
+  mark.setAttribute('aria-pressed', String(data.bookmarked));
+  mark.title = (data.bookmarked ? 'Удалить закладку' : 'Добавить закладку') + ' · Ctrl+D';
+  mark.setAttribute('aria-label', mark.title);
   addressIcon.dataset.icon = url.startsWith('https:') ? 'lock' : 'search';
   applyIcons();
 });

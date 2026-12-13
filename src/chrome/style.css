@@ -456,3 +456,79 @@ kbd {
 }
 [data-kind=downloads] { transform-origin: bottom left !important; }
 [data-kind=downloads] .sheet-list { max-height: min(410px, calc(100vh - 166px)); }
+
+/* Page tools share the address lens. */
+.floating-address .address { padding-right: 5px; gap: 4px; }
+.address input { min-width: 0; padding-inline: 5px; }
+.address output { font-size: 11px; white-space: nowrap; color: #dbefe9; }
+.address .icon { width: 28px; height: 28px; border-radius: 50%; }
+#bookmark[aria-pressed=true] svg { color: var(--mint); fill: currentColor; }
+.tab-label svg { width: 14px; height: 14px; vertical-align: middle; margin-right: 5px; color: var(--mint); }
+.compact .muted .favicon { opacity: .48; }
+.compact .rail-footer .icon { height: 27px; }
+
+.floating[data-kind=library] { width: min(540px, calc(100vw - 32px)); }
+.library-tabs, .library-info, .page-row, .page-link { display: flex; align-items: center; }
+.library-tabs, .library-query {
+  border-radius: 14px; padding: 4px; background: #0411204d;
+  border: 1px solid #d5fff51f; box-shadow: inset 0 1px 5px #08162822;
+}
+.library-tabs button, .library-info button, .page-link {
+  border: 1px solid transparent; background: transparent; padding: 8px; border-radius: 10px;
+}
+.library-tabs button {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  flex: 1; font-size: 13px; font-weight: 550;
+}
+.library-tabs button[aria-pressed=true] {
+  color: #dbfff2; border-color: #dbfff538;
+  background: linear-gradient(130deg,#d4fff531,#79ebd422);
+  box-shadow: inset 0 1px #fff3, 0 2px 6px #0002;
+}
+.library-query {
+  margin: 12px 0 6px; padding: 10px 13px; width: 100%; font-size: 13px;
+}
+.library-query::placeholder { color: #d3e6e1; }
+.library-list { height: min(330px, calc(100vh - 260px)); overflow: auto; scrollbar-width: thin; }
+.library-info { font-size: 12px; color: #d1e4df; border-top: 1px solid #fff2; min-height: 38px; padding: 6px 6px 0; }
+.library-info span { margin-right: auto; }
+.library-info button { color: var(--mint); }
+.library-empty {
+  height: 100%; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 14px; font-size: 14px; text-align: center;
+}
+.library-empty svg { width: 36px; height: 36px; color: var(--mint); }
+.suggestions { max-height: calc(100vh - 142px); overflow: auto; scrollbar-width: thin; }
+.suggestions:not(:empty) { margin-top: 8px; }
+.page-link { flex: 1; min-width: 0; text-align: left; gap: 12px; padding: 8px 12px; }
+.page-link:hover, .page-link.chosen, .library-tabs button:hover, .library-info button:hover {
+  background: #d6fff419; border-color: #d6fff41a;
+}
+.page-link > svg { color: var(--mint); flex: none; }
+.page-link span { display: grid; min-width: 0; flex: 1; gap: 3px; }
+.page-link strong, .page-link small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.page-link strong { font-size: 13px; font-weight: 550; }
+.page-link small, .page-row time { color: #d2e6e1; font-size: 11px; }
+.page-row time { margin-inline: 8px; }
+.address form { display: contents; }
+#favorites, .tiles { display: flex; justify-content: center; flex-wrap: wrap; gap: 5px; }
+#favorites { position: absolute; top: 44%; left: 50%; width: min(94%, 610px); transform: translate(-50%, -50%); }
+.panel-open #favorites { visibility: hidden; }
+.tile.page-link {
+  flex: 0 0 88px; flex-direction: column; padding: 10px 4px; gap: 9px;
+  border-radius: 17px; text-align: center;
+}
+.tile.page-link span {
+  display: grid; place-items: center; height: 49px; width: 49px; flex: none;
+  border-radius: 15px; border: 1px solid #fff5; font-size: 23px; font-weight: 600;
+  background: radial-gradient(80% 75% at 20% 5%,#ffffff52,transparent),
+    linear-gradient(145deg,hsl(var(--hue) 52% 56% / .91),hsl(calc(var(--hue) + 32) 49% 29% / .86));
+  box-shadow: inset 0 1px #ffffff57, inset 0 -3px 6px #ffffff24, 0 5px 12px #07132630;
+}
+.tile.page-link strong { max-width: 100%; font-size: 12px; text-shadow: 0 1px 3px #000b; }
+#favorites .tile { background: linear-gradient(135deg,#22344861,#14203680); border-color: #fff3; }
+#favorites .tile:hover { background-color: #defbf036; }
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.still) .tile span { transition: transform 170ms var(--curve); }
+  body:not(.still) .tile:hover span { transform: translateY(-2px); }
+}
