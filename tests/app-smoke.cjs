@@ -46,6 +46,7 @@ module.exports = async function smoke(browser) {
     assert.equal(browser.preferences.compact, true);
     assert.equal(browser.preferences.engine, 'bing');
     assert.equal(browser.preferences.blur, 11);
+    assert(browser.articles[0].text.includes('Selected text'));
     assert.equal(browser.sets[0].name, 'Work');
     assert(browser.library.saved(base + '/cool'));
     assert.equal(browser.library.recent.length, 0);
@@ -314,6 +315,16 @@ module.exports = async function smoke(browser) {
   assert.equal(browser.privateSession, null);
   browser.selectTab(cool);
   console.log('PASS isolated private session and profile exclusion');
+  browser.act('reader');
+  await until('plain text reader', () => overlay('document.querySelector(".paper")?.innerText.includes("Selected text")'));
+  await overlay('document.querySelector(".library-info button:last-child").click()');
+  await until('saved text', () => browser.articles.length === 1);
+  browser.act('books');
+  await until('offline list', () => overlay('!!document.querySelector("[data-kind=books] .page-link")'));
+  await overlay('document.querySelector(".page-link").click()');
+  await until('offline reading', () => overlay('!!document.querySelector(".paper")'));
+  await dismiss();
+  console.log('PASS plain text reading and offline copy');
   const extra = browser.createTab(base + '/history-test');
   await until('record navigation', () => browser.library.history[0]?.url === extra.url);
   browser.act('history');

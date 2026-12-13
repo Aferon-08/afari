@@ -540,3 +540,17 @@ kbd {
 .incognito .address-icon, .private-tab .tab-label svg, .incognito .search-hint .icon { color: #e2c6ff; }
 .private-tab .favicon { box-shadow: 0 0 0 2px #dfb4ff; border-radius: 50%; }
 .private-hint { font-size: 12px; color: #f0ddff; margin: 10px 15px; line-height: 1.5; }
+.floating[data-kind=reader] { width: min(810px, calc(100vw - 42px)); border-radius: 26px; }
+.paper {
+  height: calc(100vh - 180px); overflow: auto; padding: 32px clamp(22px,6vw,78px);
+  color: #e6eee9; background: #101b25ee; font: 19px/1.72 Georgia, serif;
+  border-radius: 16px; scrollbar-width: thin; overflow-wrap: anywhere; user-select: text;
+}
+.paper > div { white-space: pre-line; }
+.paper small { font: 13px system-ui; opacity: .8; }
+.paper h1 { font-size: 1.65em; line-height: 1.2; margin: .7em 0; }
+.paper.day { background: #fff6e3f7; color: #31291e; }
+[data-kind=reader] .library-info { border: 0; font-size: 14px; }
+[data-kind=reader] .library-info button:last-child { margin-left: auto; }
+[data-kind=books] .library-list { margin-top: 12px; }
+.compact .rail-footer .icon { height: 23px; }

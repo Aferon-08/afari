@@ -26,7 +26,7 @@ function position() {
     top = model.y + 2;
     if (left + width > innerWidth - gutter) left = model.x - width;
     if (top + height > innerHeight - gutter) top = model.y - height;
-  } else if (['settings', 'library', 'sets'].includes(model.kind)) {
+  } else if (['settings', 'library', 'sets', 'reader', 'books'].includes(model.kind)) {
     top = (innerHeight - height) / 2;
   } else if (model.kind !== 'search') {
     left = model.x ?? 19;
@@ -86,6 +86,67 @@ function pageRow(item, list, removable) {
     row.append(remove);
   } else open.append(node('small', '', sectionsByList[list][0]));
   return row;
+}
+
+function drawBooks() {
+  const read = node('button', 'primary', 'Читать текущую страницу · F9');
+  read.disabled = model.home;
+  read.onclick = () => act('reader');
+  const list = node('div', 'library-list');
+  content.append(sheetHeader('Для чтения'), read, list);
+  refreshLibrary = () => {
+    list.replaceChildren();
+    if (!model.articles.length) list.append(node('p', 'caption', 'Откройте режим чтения и сохраните текст, чтобы читать его без интернета.'));
+    for (const item of model.articles) {
+      const row = pageRow(item, 'bookmarks', true);
+      row.firstChild.onclick = () => act('read-saved', item.url);
+      const remove = row.lastChild;
+      remove.onclick = () => {
+        if (remove.dataset.confirm) act('forget-text', item.url);
+        else {
+          remove.dataset.confirm = 'yes';
+          remove.textContent = 'Да?';
+        }
+      };
+      list.append(row);
+    }
+  };
+  refreshLibrary();
+}
+
+function drawReader() {
+  const item = model.article;
+  const body = node('article', 'paper');
+  body.tabIndex = 0;
+  const minutes = Math.max(1, Math.ceil(item.text.split(/\s+/).length / 200));
+  body.append(node('small', '', new URL(item.url).host + ' · ' + minutes + ' мин'),
+    node('h1', '', item.title), node('div', '', item.text || 'На странице нет доступного текста.'));
+  const toolbar = node('div', 'library-info');
+  let size = 19;
+  for (const [label, change] of [['А−', -2], ['А+', 2]]) {
+    const control = node('button', '', label);
+    control.onclick = () => {
+      size = Math.max(15, Math.min(31, size + change));
+      body.style.fontSize = size + 'px';
+    };
+    toolbar.append(control);
+  }
+  const light = node('button', '', 'Светлая тема');
+  light.onclick = () => {
+    light.textContent = body.classList.toggle('day') ? 'Тёмная тема' : 'Светлая тема';
+  };
+  const save = node('button');
+  save.onclick = () => act('save-text');
+  refreshLibrary = () => {
+    const saved = model.articles.some(page => page.url === item.url);
+    save.disabled = saved || !item.text || model.articles.length >= 30 || model.private;
+    save.textContent = model.private ? 'Приватно' : saved ? 'Сохранено' :
+      model.articles.length >= 30 ? 'Лимит 30 текстов' : 'Сохранить текст';
+  };
+  refreshLibrary();
+  toolbar.append(light, save);
+  content.append(sheetHeader('Чтение'), body, toolbar);
+  body.focus();
 }
 
 function drawSets() {
@@ -528,11 +589,13 @@ subscribe(data => {
   scheduleFrame(data.image);
   panel.dataset.kind = model.kind;
   if (changed) {
-    panel.className = 'glass floating ' + (['settings', 'downloads', 'library', 'sets'].includes(model.kind) ? 'sheet' : model.kind);
+    panel.className = 'glass floating ' + (['settings', 'downloads', 'library', 'sets', 'reader', 'books'].includes(model.kind) ? 'sheet' : model.kind);
     panel.classList.toggle('incognito', model.private);
     panel.hidden = false;
     content.replaceChildren();
     document.body.classList.toggle('shade', model.kind !== 'menu' && Boolean(data.image));
+    if (model.kind === 'reader') drawReader();
+    if (model.kind === 'books') drawBooks();
     if (model.kind === 'sets') drawSets();
     if (model.kind === 'library') drawLibrary();
     if (model.kind === 'search') drawSearch();

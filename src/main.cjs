@@ -10,6 +10,7 @@ const { readFavicon } = require('./favicon.cjs');
 const { Library } = require('./library.cjs');
 
 const { tabSet, restoreSets } = require('./sets.cjs');
+const { article, restoreArticles } = require('./reader.cjs');
 const smoke = !app.isPackaged && process.argv.includes('--afari-smoke');
 if (smoke && process.env.AFARI_TEST_PROFILE) app.setPath('userData', process.env.AFARI_TEST_PROFILE);
 app.enableSandbox();
@@ -46,6 +47,7 @@ class Browser {
       if (error.code !== 'ENOENT') console.error('Unable to read Afari state:', error.message);
     }
     this.preferences = restoreProfile(saved);
+    this.articles = restoreArticles(saved?.articles);
     this.sets = restoreSets(saved?.sets);
     this.library = new Library(saved?.library);
     this.railWidth = this.preferences.compact ? 66 : 248;
@@ -462,6 +464,8 @@ class Browser {
       type: 'overlay', home: !this.active, kind, revision, x, y, groups,
       private: !!this.overlay.private,
       draft: this.overlay.draft,
+      article: this.overlay.article,
+      articles: ['reader', 'books'].includes(kind) ? this.articles.map(({ url, title }) => ({ url, title })) : undefined,
       section: this.overlay.section,
       sets: kind === 'sets' ? this.sets : undefined,
       available: 60 - this.tabs.length,
@@ -599,6 +603,7 @@ class Browser {
     const regular = this.tabs.filter(tab => !tab.private);
     const contents = {
       ...options(this.preferences),
+      articles: this.articles,
       sets: this.sets,
       library: this.library,
       active: restore && !this.active?.private ? this.active?.url : null,
@@ -669,6 +674,7 @@ class Browser {
       }[key];
       if (!action && /^\d$/.test(key) && key !== '0') action = 'number-tab';
     } else if (input.alt) action = { arrowleft: 'back', arrowright: 'forward' }[key];
+    else if (key === 'f9') action = 'reader';
     else if (key === 'f5') action = 'reload';
     if (!action) return;
     event.preventDefault();
@@ -690,6 +696,38 @@ class Browser {
           ? { x: left, y: top, width: right - left, height: bottom - top } : null;
         break;
       }
+      case 'reader': {
+        if (!active || active.error) return;
+        const revision = this.overlayRevision;
+        article(active).then(item => {
+          if (item && active === this.active && revision === this.overlayRevision) {
+            this.openOverlay('reader', { article: item, private: active.private });
+          }
+        }).catch(() => {});
+        break;
+      }
+      case 'books':
+        this.openOverlay('books');
+        break;
+      case 'read-saved': {
+        const item = this.articles.find(item => item.url === payload);
+        if (item) this.openOverlay('reader', { article: item });
+        break;
+      }
+      case 'save-text': {
+        const item = this.overlay?.article;
+        if (!item?.text || this.overlay.private || this.articles.length >= 30) return;
+        if (!this.articles.some(page => page.url === item.url)) this.articles.unshift(item);
+        this.scheduleSave();
+        this.sendOverlay();
+        break;
+      }
+      case 'forget-text':
+        if (this.overlay?.kind !== 'books') return;
+        this.articles = this.articles.filter(page => page.url !== payload);
+        this.scheduleSave();
+        this.sendOverlay();
+        break;
       case 'sets':
         this.openOverlay('sets');
         break;
@@ -964,6 +1002,7 @@ class Browser {
       'back': () => contents.navigationHistory.goBack(),
       'forward': () => contents.navigationHistory.goForward(),
       'reload': () => contents.reload(),
+      'reader': () => this.act('reader'),
       'find': () => this.act('find'),
       'print': () => this.act('print'),
       'copy-page': () => clipboard.writeText(tab.url),

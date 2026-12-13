@@ -29,6 +29,7 @@ function pageMenu(params, navigation) {
   } else if (params.selectionText.trim()) {
     groups.push([
       item('copy', 'Копировать', 'copy', 'Ctrl+C', params.editFlags.canCopy),
+      item('reader', 'Читать выделенное', 'book', 'F9'),
       item('search-selection', 'Найти выделенный текст', 'search')
     ]);
   }
@@ -39,6 +40,7 @@ function pageMenu(params, navigation) {
       item('reload', 'Обновить страницу', 'reload', 'Ctrl+R')
     ], [
       item('copy-page', 'Копировать адрес страницы', 'link'),
+      item('reader', 'Режим чтения', 'book', 'F9'),
       item('find', 'Найти на странице', 'search', 'Ctrl+F'),
       item('print', 'Печать', 'print', 'Ctrl+P'),
       item('save-page', 'Загрузить страницу', 'download')

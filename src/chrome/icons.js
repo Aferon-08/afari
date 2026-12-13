@@ -1,6 +1,7 @@
 'use strict';
 
 const paths = {
+  book: 'M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15',
   private: 'M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 11l3 3 5-6',
   pin: 'M8 3h8l-1 7 4 4H5l4-4zM12 14v7',
   sets: 'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
