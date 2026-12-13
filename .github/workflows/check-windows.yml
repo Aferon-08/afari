@@ -1,0 +1,37 @@
+name: Check Windows release
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/check-windows.yml'
+      - 'tests/windows-release.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Fetch and verify published installers
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $hashes = @{
+            "0.9.0" = "cd4250af6603c1f12d98e5af52f80bc84b7717787956821a7dd3da6241d5ace0"
+            "1.0.0" = "fe4c0ca860b45dc66c8605eae0b944bd64a3709ac57f34f7642dffcf8f6e3913"
+          }
+          foreach ($version in $hashes.Keys) {
+            $file = "Afari-$version-windows-x64-setup.exe"
+            gh release download "v$version" --pattern $file
+            if ((Get-FileHash $file).Hash -ne $hashes[$version]) { throw "Checksum mismatch" }
+          }
+      - name: Clean install, upgrade, relaunch and uninstall
+        run: node tests/windows-release.cjs
